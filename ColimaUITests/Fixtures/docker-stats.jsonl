@@ -1,0 +1,2 @@
+{"ID":"a1b2c3d4e5f6","Name":"web","CPUPerc":"1.25%","MemUsage":"24.5MiB / 3.84GiB","MemPerc":"0.62%","NetIO":"12.4kB / 4.2kB","BlockIO":"0B / 0B","PIDs":"4"}
+{"Container":"f6e5d4c3b2a1","Name":"worker","CPUPerc":"0.15%","MemUsage":"8.0MiB / 3.84GiB","MemPerc":"0.20%","NetIO":"640B / 0B","BlockIO":"1.2MB / 0B","PIDs":"1"}

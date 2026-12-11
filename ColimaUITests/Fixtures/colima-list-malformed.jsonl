@@ -1,0 +1,6 @@
+{"name":"default","status":"Running","arch":"aarch64","cpus":2,"memory":2147483648,"disk":107374182400,"runtime":"docker","extra_unknown_field":"ignored"}
+
+not valid json at all
+{"name":"partial","status":"WeirdFutureState","cpu":4}
+{"status":"Running"}
+{"name":"k8s","status":"Stopped","kubernetes":true}

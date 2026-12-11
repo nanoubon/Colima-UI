@@ -1,0 +1,3 @@
+{"ID":"sha256:aaa111222333","CreatedBy":"CMD [\"nginx\" \"-g\" \"daemon off;\"]","CreatedSince":"2 weeks ago","Size":"0B","Comment":"buildkit.dockerfile.v0"}
+{"ID":"<missing>","CreatedBy":"COPY nginx.conf /etc/nginx/nginx.conf","CreatedSince":"2 weeks ago","Size":"1.2kB","Comment":""}
+{"ID":"<missing>","CreatedBy":"RUN apk add --no-cache nginx","CreatedSince":"2 weeks ago","Size":"42.6MB","Comment":""}

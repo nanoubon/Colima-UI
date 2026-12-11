@@ -1,0 +1,1 @@
+{"display_name":"colima","driver":"macOS Virtualization.Framework","arch":"aarch64","runtime":"docker","mount_type":"virtiofs","docker_socket":"unix:///Users/nanodev/.colima/default/docker.sock","containerd_socket":"unix:///Users/nanodev/.colima/default/containerd.sock","kubernetes":false,"cpu":2,"memory":2147483648,"disk":107374182400}

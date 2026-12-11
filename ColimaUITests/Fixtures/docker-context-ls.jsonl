@@ -1,0 +1,3 @@
+{"Current":true,"Description":"colima","DockerEndpoint":"unix:///Users/nanodev/.colima/default/docker.sock","Error":"","Name":"colima"}
+{"Current":false,"Description":"Current DOCKER_HOST based configuration","DockerEndpoint":"unix:///var/run/docker.sock","Error":"","Name":"default"}
+{"Current":false,"Description":"Docker Desktop","DockerEndpoint":"unix:///Users/nanodev/.docker/run/docker.sock","Error":"","Name":"desktop-linux"}

@@ -1,0 +1,4 @@
+{"ID":"a1b2c3d4e5f6","Names":"web","Image":"nginx:1.25-alpine","State":"running","Status":"Up 2 hours","Ports":"0.0.0.0:8080->80/tcp, [::]:8080->80/tcp, 443/tcp","Labels":"com.docker.compose.project=webapp,com.docker.compose.service=web","CreatedAt":"2026-12-11 10:00:00 +0000 UTC"}
+{"ID":"b2c3d4e5f6a1","Names":"/db","Image":"postgres:16-alpine","State":"Paused","Status":"Up 2 hours (Paused)","Ports":"127.0.0.1:5432->5432/tcp","Labels":"com.docker.compose.project=webapp,com.docker.compose.service=db","CreatedAt":"2026-12-11 09:58:00 +0000 UTC"}
+{"ID":"c3d4e5f6a1b2","Names":"redis-cache","Image":"redis:7-alpine","State":"exited","Status":"Exited (0) 35 minutes ago","Ports":"","Labels":"","CreatedAt":"2026-12-10 18:15:00 +0000 UTC"}
+{"ID":"f6e5d4c3b2a1","Names":"worker","Image":"busybox:latest","State":"Running","Status":"Up 10 minutes","Ports":"","Labels":{"com.docker.compose.project":"jobs","env":"staging"},"CreatedAt":"2026-12-11 11:50:00 +0000 UTC"}

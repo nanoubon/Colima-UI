@@ -1,0 +1,13 @@
+1.25-alpine: Pulling from library/nginx
+a2abf6c4d29d: Already exists
+1c4c57921f99: Pulling fs layer
+8b9b701d9e0a: Waiting
+1c4c57921f99: Downloading [==>                                                ]  12.3MB/45.6MB
+1c4c57921f99: Verifying Checksum
+1c4c57921f99: Download complete
+1c4c57921f99: Extracting [===>                                               ]  20.0MB/45.6MB
+1c4c57921f99: Pull complete
+8b9b701d9e0a: Downloading [=====>                                             ]  5.0MB/10.0MB
+8b9b701d9e0a: Pull complete
+Digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+Status: Downloaded newer image for nginx:1.25-alpine
