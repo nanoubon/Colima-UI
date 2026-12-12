@@ -182,7 +182,16 @@ actor CLIContainerEngine: ContainerEngine {
 
     func listVolumes() async throws -> [DockerVolume] {
         let output = try await runQuery(["volume", "ls", "--format", "{{json .}}"])
-        return JSONLinesParser.decodeLines(DockerVolume.self, from: output, decoder: decoder)
+        var volumes = JSONLinesParser.decodeLines(DockerVolume.self, from: output, decoder: decoder)
+        guard capabilities.supportsVolumeInUse else { return volumes }
+
+        // "Dangling" means no container (running or stopped) references the volume.
+        let usedOutput = try await runQuery(["volume", "ls", "-q", "--filter", "dangling=false"])
+        let usedNames = Set(usedOutput.split(whereSeparator: \.isNewline).map(String.init))
+        for index in volumes.indices {
+            volumes[index].inUse = usedNames.contains(volumes[index].name)
+        }
+        return volumes
     }
 
     func removeVolume(_ name: String) async throws {

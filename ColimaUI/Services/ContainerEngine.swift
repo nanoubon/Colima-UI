@@ -3,9 +3,11 @@ import Foundation
 /// Feature capabilities supported by a container runtime backend.
 struct ContainerEngineCapabilities: Equatable, Sendable {
     let supportsSystemDF: Bool
+    /// `volume ls --filter dangling=false`; not verified for nerdctl, so volumes there show no in-use state.
+    let supportsVolumeInUse: Bool
 
-    static let docker = ContainerEngineCapabilities(supportsSystemDF: true)
-    static let nerdctl = ContainerEngineCapabilities(supportsSystemDF: false)
+    static let docker = ContainerEngineCapabilities(supportsSystemDF: true, supportsVolumeInUse: true)
+    static let nerdctl = ContainerEngineCapabilities(supportsSystemDF: false, supportsVolumeInUse: false)
 }
 
 /// Runtime backend abstraction for container and image operations.

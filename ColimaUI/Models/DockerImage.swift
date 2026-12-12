@@ -89,6 +89,8 @@ struct DockerImage: Identifiable, Equatable, Hashable, Sendable, Decodable {
 struct DockerVolume: Identifiable, Equatable, Hashable, Sendable, Decodable {
     let name: String
     let driver: String
+    /// Set by the engine, not decoded: true when a container (running or stopped) uses the volume.
+    var inUse = false
 
     var id: String { name }
 

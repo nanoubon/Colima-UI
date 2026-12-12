@@ -31,6 +31,7 @@ struct DockerCLIEngineTests {
         let runner = MockRunner()
         runner.setRunHandler { invocation in
             guard invocation.arguments.contains("ls") else { return "" }
+            if invocation.arguments.contains("dangling=false") { return "pgdata\n" }
             return """
             {"Availability":"N/A","Driver":"local","Labels":"","Mountpoint":"/var/lib/docker/volumes/pgdata/_data","Name":"pgdata","Scope":"local","Size":"N/A"}
             {"Driver":"local","Name":"cache"}
@@ -42,9 +43,13 @@ struct DockerCLIEngineTests {
         try await engine.removeVolume("pgdata")
         try await engine.pruneVolumes()
 
-        #expect(volumes == [DockerVolume(name: "pgdata", driver: "local"), DockerVolume(name: "cache", driver: "local")])
+        #expect(volumes == [
+            DockerVolume(name: "pgdata", driver: "local", inUse: true),
+            DockerVolume(name: "cache", driver: "local", inUse: false),
+        ])
         #expect(runner.invocations.map(\.arguments) == [
             ["--context", "colima-dev", "volume", "ls", "--format", "{{json .}}"],
+            ["--context", "colima-dev", "volume", "ls", "-q", "--filter", "dangling=false"],
             ["--context", "colima-dev", "volume", "rm", "pgdata"],
             ["--context", "colima-dev", "volume", "prune", "-a", "-f"],
         ])

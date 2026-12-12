@@ -185,6 +185,10 @@ struct ImagesView: View {
 
             ColimaMetaChip(text: volume.driver, monospaced: true)
 
+            if volume.inUse {
+                statusPill(label: "In use", textColor: ColimaTheme.runningText, fill: ColimaTheme.runningFill, border: ColimaTheme.runningDot.opacity(0.28))
+            }
+
             if imageStore.isInFlight(ImageStore.volumeInFlightKey(volume.name)) {
                 ProgressView()
                     .controlSize(.small)

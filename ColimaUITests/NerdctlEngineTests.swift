@@ -33,6 +33,18 @@ struct NerdctlEngineTests {
         #expect(runner.invocations.isEmpty)
     }
 
+    @Test("Volume list skips the in-use query on nerdctl")
+    func volumesWithoutInUse() async throws {
+        let runner = MockRunner()
+        runner.setRunHandler { _ in #"{"Driver":"local","Name":"pgdata"}"# + "\n" }
+        let engine = CLIContainerEngine.nerdctl(profileName: "work", runner: runner, locator: MockBinaryLocator())
+
+        let volumes = try await engine.listVolumes()
+
+        #expect(volumes == [DockerVolume(name: "pgdata", driver: "local", inUse: false)])
+        #expect(runner.invocations.count == 1)
+    }
+
     @Test("Runs container and image commands through colima nerdctl -p <profile> --")
     func nerdctlArguments() async throws {
         let psRaw = try loadFixture("docker-ps.jsonl")
