@@ -2,11 +2,12 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use egui::{
-    Align, ComboBox, DragValue, Layout, RichText, ScrollArea, TextEdit, Ui, Window,
+    Align, ComboBox, CornerRadius, CursorIcon, DragValue, Frame, Grid, Key, Layout, Margin,
+    Order, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, Window,
 };
 
 use crate::core::settings::{AppSettings, AppearanceMode};
-use crate::core::theme::ColimaPalette;
+use crate::core::theme::{ColimaMetrics, ColimaPalette};
 use crate::models::container::{
     ContainerEnvVar, EnvVarEntry, PortMappingEntry, RestartPolicy, RunContainerConfig,
     VolumeMountEntry,
@@ -20,8 +21,9 @@ use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
 use crate::ui::components::{
-    brand_mark, colima_card, command_preview_box, destructive_button, meta_chip, notice_banner,
-    primary_button, secondary_button, segmented_control, NoticeKind,
+    brand_mark, colima_card, command_preview_box, destructive_button_enabled, meta_chip,
+    notice_banner, primary_button, primary_button_enabled, secondary_button, segmented_control,
+    NoticeKind,
 };
 
 #[derive(Clone)]
@@ -138,60 +140,99 @@ pub fn render_active_modal(
     rt: &tokio::runtime::Handle,
     confirm_quit: &mut bool,
 ) {
-    let mut close_modal = false;
+    if modal.is_none() {
+        return;
+    }
 
-    match modal {
-        Some(ActiveModal::NewProfile(state)) => {
-            Window::new("New Colima Profile")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(580.0, 620.0))
-                .show(ctx, |ui| {
-                    close_modal = render_new_profile_sheet(ui, palette, state, profile_store, host, rt);
-                });
-        }
-        Some(ActiveModal::RunContainer(state)) => {
-            Window::new("Run Container")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(600.0, 620.0))
-                .show(ctx, |ui| {
-                    close_modal =
-                        render_run_container_sheet(ui, palette, state, image_store, container_store, rt);
-                });
-        }
-        Some(ActiveModal::TagImage(state)) => {
-            Window::new("Tag Image")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(480.0, 290.0))
-                .show(ctx, |ui| {
-                    close_modal = render_tag_image_sheet(ui, palette, state, image_store, rt);
-                });
-        }
-        Some(ActiveModal::ImageInspect(state)) => {
-            Window::new("Inspect & Layer History")
-                .collapsible(false)
-                .resizable(true)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .default_size(egui::vec2(620.0, 560.0))
-                .show(ctx, |ui| {
-                    close_modal = render_image_inspect_sheet(ui, palette, state, image_store);
-                });
-        }
+    let screen = ctx.content_rect();
+    let mut scrim_clicked = false;
+    egui::Area::new(egui::Id::NULL.with("colima_modal_scrim"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(rect, 0.0, palette.scrim);
+            if resp.clicked() {
+                scrim_clicked = true;
+            }
+        });
+
+    let escape_pressed = ctx.input(|i| i.key_pressed(Key::Escape));
+    let modal_frame = Frame::window(&ctx.global_style()).inner_margin(Margin::same(16));
+    let mut close_modal = escape_pressed || scrim_clicked;
+
+    let win_resp = match modal {
+        Some(ActiveModal::NewProfile(state)) => Window::new("New Colima Profile")
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(modal_frame)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(600.0);
+                ui.set_max_width(600.0);
+                if render_new_profile_sheet(ui, palette, state, profile_store, host, rt) {
+                    close_modal = true;
+                }
+            })
+            .map(|ir| ir.response.layer_id),
+        Some(ActiveModal::RunContainer(state)) => Window::new("Run Container")
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(modal_frame)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(600.0);
+                ui.set_max_width(600.0);
+                if render_run_container_sheet(ui, palette, state, image_store, container_store, rt)
+                {
+                    close_modal = true;
+                }
+            })
+            .map(|ir| ir.response.layer_id),
+        Some(ActiveModal::TagImage(state)) => Window::new("Tag Image")
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(modal_frame)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(480.0);
+                ui.set_max_width(480.0);
+                if render_tag_image_sheet(ui, palette, state, image_store, rt) {
+                    close_modal = true;
+                }
+            })
+            .map(|ir| ir.response.layer_id),
+        Some(ActiveModal::ImageInspect(state)) => Window::new("Inspect & Layer History")
+            .collapsible(false)
+            .resizable(true)
+            .frame(modal_frame)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_size(Vec2::new(640.0, 560.0))
+            .show(ctx, |ui| {
+                if render_image_inspect_sheet(ui, palette, state, image_store) {
+                    close_modal = true;
+                }
+            })
+            .map(|ir| ir.response.layer_id),
         Some(ActiveModal::ConfirmDestructive(conf)) => {
             let mut confirmed = false;
-            Window::new(&conf.title)
+            let resp = Window::new(&conf.title)
                 .collapsible(false)
                 .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(450.0, 240.0))
+                .auto_sized()
+                .frame(modal_frame)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
+                    ui.set_min_width(460.0);
+                    ui.set_max_width(460.0);
                     let (close, do_confirm) = render_confirm_destructive_sheet(ui, palette, conf);
-                    close_modal = close;
+                    if close {
+                        close_modal = true;
+                    }
                     confirmed = do_confirm;
                 });
             if confirmed {
@@ -204,49 +245,65 @@ pub fn render_active_modal(
                 );
                 close_modal = true;
             }
+            resp.map(|ir| ir.response.layer_id)
         }
-        Some(ActiveModal::Settings) => {
-            Window::new("Settings")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(510.0, 440.0))
-                .show(ctx, |ui| {
-                    close_modal = render_settings_sheet(ui, palette, profile_store, settings, rt);
-                });
-        }
-        Some(ActiveModal::QuitGuard) => {
-            Window::new("Operations Still Running")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(450.0, 190.0))
-                .show(ctx, |ui| {
-                    ui.label(
+        Some(ActiveModal::Settings) => Window::new("Settings")
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(modal_frame)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(520.0);
+                ui.set_max_width(520.0);
+                if render_settings_sheet(ui, palette, profile_store, settings, rt) {
+                    close_modal = true;
+                }
+            })
+            .map(|ir| ir.response.layer_id),
+        Some(ActiveModal::QuitGuard) => Window::new("Operations Still Running")
+            .collapsible(false)
+            .resizable(false)
+            .auto_sized()
+            .frame(modal_frame)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(460.0);
+                ui.set_max_width(460.0);
+                ui.add(
+                    egui::Label::new(
                         RichText::new(
                             "One or more Colima, container, or image operations are currently in progress. Keep Colima UI running in the background to let them finish, or quit anyway?",
                         )
                         .size(13.0)
                         .color(palette.text_secondary),
-                    );
-                    ui.add_space(16.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if primary_button(ui, palette, "Continue in Background").clicked() {
-                                close_modal = true;
-                            }
-                            if destructive_button(ui, palette, "Quit Anyway", true).clicked() {
-                                *confirm_quit = true;
-                                close_modal = true;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        });
+                    )
+                    .wrap(),
+                );
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if primary_button(ui, palette, "Continue in Background").clicked() {
+                            close_modal = true;
+                        }
+                        if destructive_button_enabled(ui, palette, "Quit Anyway", true, true)
+                            .clicked()
+                        {
+                            *confirm_quit = true;
+                            close_modal = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     });
                 });
-        }
-        None => {}
+            })
+            .map(|ir| ir.response.layer_id),
+        None => None,
+    };
+
+    if let Some(layer_id) = win_resp {
+        ctx.move_to_top(layer_id);
     }
 
     if close_modal {
@@ -339,7 +396,7 @@ pub fn render_new_profile_sheet(
         .collect();
     let can_create = all_errors.is_empty() && !is_in_flight;
 
-    ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+    ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
         ui.label(
             RichText::new("QUICK PRESETS")
                 .size(10.5)
@@ -375,31 +432,65 @@ pub fn render_new_profile_sheet(
             ),
         ];
 
-        ui.horizontal(|ui| {
-            for (title, sub, cpu, mem, disk, k8s) in presets {
-                let selected = state.config.cpu == cpu
-                    && state.config.memory_gb == mem
-                    && state.config.disk_gb == disk
-                    && state.config.kubernetes == k8s;
-                let btn = egui::Button::new(format!("{title}\n{sub}"))
-                    .fill(if selected {
-                        palette.accent.gamma_multiply(0.18)
+        ui.columns(4, |cols| {
+            for (idx, (title, sub, cpu, mem, disk, k8s)) in presets.iter().enumerate() {
+                let selected = state.config.cpu == *cpu
+                    && state.config.memory_gb == *mem
+                    && state.config.disk_gb == *disk
+                    && state.config.kubernetes == *k8s;
+                let w = cols[idx].available_width().max(100.0);
+                let (rect, resp) = cols[idx].allocate_exact_size(Vec2::new(w, 48.0), Sense::click());
+                let fill = if selected {
+                    palette.accent.gamma_multiply(0.16)
+                } else if resp.hovered() {
+                    palette.surface_hover
+                } else {
+                    palette.surface_inset
+                };
+                let stroke = Stroke::new(
+                    if selected { 1.5 } else { 1.0 },
+                    if selected {
+                        palette.accent
+                    } else if resp.hovered() {
+                        palette.border_strong
                     } else {
-                        palette.surface_inset
-                    })
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        if selected {
-                            palette.accent
-                        } else {
-                            palette.border
-                        },
-                    ));
-                if ui.add(btn).clicked() {
-                    state.config.cpu = cpu;
-                    state.config.memory_gb = mem;
-                    state.config.disk_gb = disk;
-                    state.config.kubernetes = k8s;
+                        palette.border
+                    },
+                );
+                let painter = cols[idx].painter();
+                painter.rect_filled(rect, CornerRadius::same(ColimaMetrics::CONTROL_RADIUS), fill);
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(ColimaMetrics::CONTROL_RADIUS),
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    egui::Pos2::new(rect.left() + 10.0, rect.center().y - 8.0),
+                    egui::Align2::LEFT_CENTER,
+                    title,
+                    egui::FontId::proportional(12.5),
+                    if selected {
+                        palette.accent_text
+                    } else {
+                        palette.text_primary
+                    },
+                );
+                painter.text(
+                    egui::Pos2::new(rect.left() + 10.0, rect.center().y + 9.0),
+                    egui::Align2::LEFT_CENTER,
+                    sub,
+                    egui::FontId::new(10.5, egui::FontFamily::Monospace),
+                    palette.text_secondary,
+                );
+                if resp.hovered() {
+                    cols[idx].ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    state.config.cpu = *cpu;
+                    state.config.memory_gb = *mem;
+                    state.config.disk_gb = *disk;
+                    state.config.kubernetes = *k8s;
                 }
             }
         });
@@ -408,43 +499,48 @@ pub fn render_new_profile_sheet(
         colima_card(ui, palette, 12, None, |ui| {
             ui.label(RichText::new("Profile Identity").strong());
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Name:");
-                let resp = ui.add(
-                    TextEdit::singleline(&mut state.config.name)
-                        .hint_text("e.g. dev")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(180.0),
-                );
-                if resp.changed() && !state.config.name.is_empty() {
-                    state.has_edited_name = true;
-                }
-                ui.add_space(10.0);
-                ui.label("VM:");
-                segmented_control(ui, palette, &VMType::ALL, &mut state.config.vm_type, |v| {
-                    v.display_name()
+            Grid::new("new_profile_identity_grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Name *");
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut state.config.name)
+                            .hint_text("e.g. dev")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(220.0),
+                    );
+                    if resp.changed() && !state.config.name.is_empty() {
+                        state.has_edited_name = true;
+                    }
+                    ui.end_row();
+
+                    ui.label("VM driver");
+                    segmented_control(ui, palette, &VMType::ALL, &mut state.config.vm_type, |v| {
+                        v.display_name()
+                    });
+                    ui.end_row();
+
+                    ui.label("Runtime");
+                    segmented_control(
+                        ui,
+                        palette,
+                        &ContainerRuntime::ALL,
+                        &mut state.config.runtime,
+                        |r| r.as_str(),
+                    );
+                    ui.end_row();
+
+                    ui.label("Architecture");
+                    segmented_control(
+                        ui,
+                        palette,
+                        &VMArchitecture::ALL,
+                        &mut state.config.arch,
+                        |a| a.as_str(),
+                    );
+                    ui.end_row();
                 });
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Runtime:");
-                segmented_control(
-                    ui,
-                    palette,
-                    &ContainerRuntime::ALL,
-                    &mut state.config.runtime,
-                    |r| r.as_str(),
-                );
-                ui.add_space(10.0);
-                ui.label("Arch:");
-                segmented_control(
-                    ui,
-                    palette,
-                    &VMArchitecture::ALL,
-                    &mut state.config.arch,
-                    |a| a.as_str(),
-                );
-            });
         });
 
         ui.add_space(10.0);
@@ -526,12 +622,7 @@ pub fn render_new_profile_sheet(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let create_btn = ui.add_enabled(
-                can_create,
-                egui::Button::new(RichText::new("Create & Start").strong().color(egui::Color32::WHITE))
-                    .fill(palette.accent),
-            );
-            if create_btn.clicked() {
+            if primary_button_enabled(ui, palette, "Create & Start", can_create).clicked() {
                 state.attempted_submit = true;
                 if can_create {
                     let pending = state.config.clone();
@@ -570,7 +661,7 @@ pub fn render_run_container_sheet(
 
     let image_error = image_store.state().last_error.clone();
 
-    ScrollArea::vertical().max_height(470.0).show(ui, |ui| {
+    ScrollArea::vertical().max_height(450.0).show(ui, |ui| {
         if let Some(err) = image_error
             && notice_banner(ui, palette, NoticeKind::Error, &err, true)
         {
@@ -580,24 +671,28 @@ pub fn render_run_container_sheet(
         colima_card(ui, palette, 12, None, |ui| {
             ui.label(RichText::new("Container").strong());
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Image:");
-                ui.add(
-                    TextEdit::singleline(&mut state.config.image)
-                        .hint_text("nginx:latest")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(340.0),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label("Name (optional):");
-                ui.add(
-                    TextEdit::singleline(&mut state.config.name)
-                        .hint_text("my-container")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(290.0),
-                );
-            });
+            Grid::new("run_container_basic_grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Image *");
+                    ui.add(
+                        TextEdit::singleline(&mut state.config.image)
+                            .hint_text("nginx:latest")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(340.0),
+                    );
+                    ui.end_row();
+
+                    ui.label("Name (optional)");
+                    ui.add(
+                        TextEdit::singleline(&mut state.config.name)
+                            .hint_text("my-container")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(340.0),
+                    );
+                    ui.end_row();
+                });
         });
 
         ui.add_space(8.0);
@@ -626,7 +721,7 @@ pub fn render_run_container_sheet(
                             .font(egui::TextStyle::Monospace)
                             .desired_width(120.0),
                     );
-                    if destructive_button(ui, palette, "Remove", false).clicked() {
+                    if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
                         remove_idx = Some(idx);
                     }
                 });
@@ -662,7 +757,7 @@ pub fn render_run_container_sheet(
                             .font(egui::TextStyle::Monospace)
                             .desired_width(190.0),
                     );
-                    if destructive_button(ui, palette, "Remove", false).clicked() {
+                    if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
                         remove_idx = Some(idx);
                     }
                 });
@@ -696,7 +791,7 @@ pub fn render_run_container_sheet(
                     {
                         mount.host_path = folder.to_string_lossy().into_owned();
                     }
-                    if destructive_button(ui, palette, "Remove", false).clicked() {
+                    if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
                         remove_idx = Some(idx);
                     }
                 });
@@ -764,12 +859,7 @@ pub fn render_run_container_sheet(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let run_btn = ui.add_enabled(
-                can_run,
-                egui::Button::new(RichText::new("Run").strong().color(egui::Color32::WHITE))
-                    .fill(palette.accent),
-            );
-            if run_btn.clicked() {
+            if primary_button_enabled(ui, palette, "Run", can_run).clicked() {
                 state.is_submitting = true;
                 let config = state.config.clone();
                 let img_store = Arc::clone(image_store);
@@ -808,29 +898,40 @@ pub fn render_tag_image_sheet(
     let trimmed = state.target_reference.trim().to_string();
     let valid = crate::models::image::ImageTagValidator::is_valid(&trimmed);
     let in_flight = image_store.state().is_in_flight(&source_ref);
+    let can_tag = valid && !state.is_submitting && !in_flight;
 
+    let mut enter_submitted = false;
     colima_card(ui, palette, 14, None, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Source:").strong());
-            ui.label(
-                RichText::new(format!(
-                    "{} ({})",
-                    state.image.display_reference(),
-                    state.image.short_id()
-                ))
-                .monospace(),
-            );
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Target (repo[:tag]):").strong());
-            ui.add(
-                TextEdit::singleline(&mut state.target_reference)
-                    .hint_text("myrepo/app:v1.0")
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(250.0),
-            );
-        });
+        Grid::new("tag_image_grid")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Source").strong());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{} ({})",
+                            state.image.display_reference(),
+                            state.image.short_id()
+                        ))
+                        .monospace(),
+                    )
+                    .wrap(),
+                );
+                ui.end_row();
+
+                ui.label(RichText::new("Target (repo[:tag]) *").strong());
+                let resp = ui.add(
+                    TextEdit::singleline(&mut state.target_reference)
+                        .hint_text("myrepo/app:v1.0")
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(250.0),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && can_tag {
+                    enter_submitted = true;
+                }
+                ui.end_row();
+            });
     });
 
     if !trimmed.is_empty() && !valid {
@@ -849,12 +950,7 @@ pub fn render_tag_image_sheet(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let tag_btn = ui.add_enabled(
-                valid && !state.is_submitting && !in_flight,
-                egui::Button::new(RichText::new("Tag").strong().color(egui::Color32::WHITE))
-                    .fill(palette.accent),
-            );
-            if tag_btn.clicked() {
+            if primary_button_enabled(ui, palette, "Tag", can_tag).clicked() || enter_submitted {
                 state.is_submitting = true;
                 let store = Arc::clone(image_store);
                 let src = source_ref.clone();
@@ -890,17 +986,34 @@ pub fn render_image_inspect_sheet(
         (inspect, st.history_layers.clone())
     };
 
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(RichText::new(state.image.display_reference()).strong().size(15.0));
-            ui.label(
-                RichText::new(format!("ID: {} · {}", state.image.short_id(), state.image.size))
+    let left_w = (ui.available_width() - 72.0).max(120.0);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(left_w, 0.0),
+            Layout::top_down(Align::LEFT),
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(state.image.display_reference())
+                            .strong()
+                            .size(15.0),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(state.image.display_reference());
+                ui.label(
+                    RichText::new(format!(
+                        "ID: {} · {}",
+                        state.image.short_id(),
+                        state.image.size
+                    ))
                     .monospace()
                     .size(11.5)
                     .color(palette.text_secondary),
-            );
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                );
+            },
+        );
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             if primary_button(ui, palette, "Done").clicked() {
                 should_close = true;
             }
@@ -908,13 +1021,27 @@ pub fn render_image_inspect_sheet(
     });
     ui.separator();
 
-    ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+    ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
         ui.label(RichText::new("Inspect Metadata").strong());
         ui.add_space(6.0);
         if let Some(info) = inspect_info {
             colima_card(ui, palette, 12, None, |ui| {
-                metadata_row(ui, palette, "OS / Arch", &format!("{} / {}", info.os, info.architecture));
-                metadata_row(ui, palette, "Created", if info.created.is_empty() { "—" } else { &info.created });
+                metadata_row(
+                    ui,
+                    palette,
+                    "OS / Arch",
+                    &format!("{} / {}", info.os, info.architecture),
+                );
+                metadata_row(
+                    ui,
+                    palette,
+                    "Created",
+                    if info.created.is_empty() {
+                        "—"
+                    } else {
+                        &info.created
+                    },
+                );
                 metadata_row(
                     ui,
                     palette,
@@ -957,30 +1084,61 @@ pub fn render_image_inspect_sheet(
                         let is_secret = env_var.is_secret();
                         let revealed = !is_secret || state.revealed_env_indices.contains(&idx);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&env_var.key).monospace().strong().size(11.5));
-                            ui.label(
-                                RichText::new(if revealed { &env_var.value } else { "••••••••" })
-                                    .monospace()
-                                    .size(11.5),
-                            );
-                            if is_secret
-                                && ui
-                                    .small_button(if revealed { "Hide" } else { "Reveal" })
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&env_var.key)
+                                        .monospace()
+                                        .strong()
+                                        .size(11.5)
+                                        .color(palette.text_primary),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&env_var.key);
+                            if is_secret {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if secondary_button(
+                                        ui,
+                                        palette,
+                                        if revealed { "Hide" } else { "Reveal" },
+                                    )
                                     .clicked()
-                            {
-                                if state.revealed_env_indices.contains(&idx) {
-                                    state.revealed_env_indices.remove(&idx);
-                                } else {
-                                    state.revealed_env_indices.insert(idx);
-                                }
+                                    {
+                                        if state.revealed_env_indices.contains(&idx) {
+                                            state.revealed_env_indices.remove(&idx);
+                                        } else {
+                                            state.revealed_env_indices.insert(idx);
+                                        }
+                                    }
+                                });
                             }
                         });
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(if revealed {
+                                    &env_var.value
+                                } else {
+                                    "••••••••"
+                                })
+                                .monospace()
+                                .size(11.5)
+                                .color(palette.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                        if idx + 1 < info.env.len() {
+                            ui.add_space(4.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+                        }
                     }
                 });
             }
         } else {
-            ui.spinner();
-            ui.label("Loading inspect metadata…");
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Loading inspect metadata…");
+            });
         }
 
         ui.add_space(12.0);
@@ -1010,11 +1168,14 @@ pub fn render_image_inspect_sheet(
                         });
                     });
                     if !layer.created_by.is_empty() {
-                        ui.label(
-                            RichText::new(&layer.created_by)
-                                .monospace()
-                                .size(11.0)
-                                .color(palette.text_secondary),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&layer.created_by)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(palette.text_secondary),
+                            )
+                            .wrap(),
                         );
                     }
                 });
@@ -1034,7 +1195,7 @@ fn metadata_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str) 
                 .strong()
                 .color(palette.text_secondary),
         );
-        ui.label(RichText::new(value).monospace().size(11.5));
+        ui.add(egui::Label::new(RichText::new(value).monospace().size(11.5)).wrap());
     });
 }
 
@@ -1046,18 +1207,29 @@ pub fn render_confirm_destructive_sheet(
     let mut should_close = false;
     let mut confirmed = false;
 
-    ui.label(RichText::new(&conf.message).size(13.0).color(palette.text_secondary));
+    ui.add(
+        egui::Label::new(
+            RichText::new(&conf.message)
+                .size(13.0)
+                .color(palette.text_secondary),
+        )
+        .wrap(),
+    );
     ui.add_space(10.0);
 
+    let mut enter_submitted = false;
     if let Some(required) = conf.required_text.clone() {
         colima_card(ui, palette, 10, Some(palette.destructive), |ui| {
             ui.label(RichText::new(format!("Type '{required}' to confirm:")).strong());
-            ui.add(
+            let resp = ui.add(
                 TextEdit::singleline(&mut conf.typed_text)
                     .hint_text(&required)
                     .font(egui::TextStyle::Monospace)
                     .desired_width(f32::INFINITY),
             );
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && conf.can_confirm() {
+                enter_submitted = true;
+            }
         });
         ui.add_space(10.0);
     }
@@ -1067,16 +1239,10 @@ pub fn render_confirm_destructive_sheet(
     let can_confirm = conf.can_confirm();
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let confirm_btn = ui.add_enabled(
-                can_confirm,
-                egui::Button::new(
-                    RichText::new(&conf.confirm_label)
-                        .strong()
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(palette.destructive_button),
-            );
-            if confirm_btn.clicked() {
+            if destructive_button_enabled(ui, palette, &conf.confirm_label, true, can_confirm)
+                .clicked()
+                || enter_submitted
+            {
                 confirmed = true;
                 should_close = true;
             }

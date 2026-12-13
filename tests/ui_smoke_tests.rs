@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use colima_ui::core::launch_at_login::LaunchAtLoginManager;
 use colima_ui::core::settings::{AppSettings, AppearanceMode};
+use colima_ui::core::theme::ColimaPalette;
 use colima_ui::models::container::RunContainerConfig;
 use colima_ui::models::image::{DockerImage, PullProgress};
 use colima_ui::models::profile::{ColimaProfile, ColimaStatus, DockerContext, ProfileStatus};
@@ -111,6 +112,95 @@ fn run_frame(ctx: &egui::Context, size: egui::Vec2, f: impl FnMut(&mut egui::Ui)
     output.textures_delta.clear();
 }
 
+fn relative_luminance(c: egui::Color32) -> f64 {
+    fn channel(v: u8) -> f64 {
+        let s = f64::from(v) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+}
+
+fn composite_over(fg: egui::Color32, bg: egui::Color32) -> egui::Color32 {
+    // egui::Color32 stores premultiplied RGBA channels: out = fg + bg * (1 - fg.a).
+    let a = f64::from(fg.a()) / 255.0;
+    let r = (f64::from(fg.r()) + f64::from(bg.r()) * (1.0 - a))
+        .clamp(0.0, 255.0)
+        .round() as u8;
+    let g = (f64::from(fg.g()) + f64::from(bg.g()) * (1.0 - a))
+        .clamp(0.0, 255.0)
+        .round() as u8;
+    let b = (f64::from(fg.b()) + f64::from(bg.b()) * (1.0 - a))
+        .clamp(0.0, 255.0)
+        .round() as u8;
+    egui::Color32::from_rgb(r, g, b)
+}
+
+fn contrast_ratio(fg: egui::Color32, bg: egui::Color32) -> f64 {
+    let fg_solid = composite_over(fg, bg);
+    let l1 = relative_luminance(fg_solid);
+    let l2 = relative_luminance(bg);
+    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+}
+
+#[test]
+fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
+    for (mode_name, p) in [("dark", ColimaPalette::dark()), ("light", ColimaPalette::light())] {
+        let text_checks = [
+            ("text_primary on surface", p.text_primary, p.surface),
+            ("text_secondary on surface", p.text_secondary, p.surface),
+            ("text_muted on surface", p.text_muted, p.surface),
+            ("text_primary on surface_elevated", p.text_primary, p.surface_elevated),
+            ("text_secondary on surface_elevated", p.text_secondary, p.surface_elevated),
+            ("text_muted on surface_elevated", p.text_muted, p.surface_elevated),
+            ("text_primary on surface_inset", p.text_primary, p.surface_inset),
+            ("text_secondary on surface_inset", p.text_secondary, p.surface_inset),
+            ("text_muted on surface_inset", p.text_muted, p.surface_inset),
+            ("white on accent_button", egui::Color32::WHITE, p.accent_button),
+            ("white on destructive_button", egui::Color32::WHITE, p.destructive_button),
+            ("console_title_text on console_bg", p.console_title_text, p.console_background),
+            ("console_muted_text on console_bg", p.console_muted_text, p.console_background),
+            ("console_line_number on console_bg", p.console_line_number, p.console_background),
+            ("console_body_text on console_bg", p.console_body_text, p.console_background),
+            ("console_error_text on console_bg", p.console_error_text, p.console_background),
+            ("console_warn_text on console_bg", p.console_warn_text, p.console_background),
+            ("console_info_text on console_bg", p.console_info_text, p.console_background),
+        ];
+
+        for (label, fg, bg) in text_checks {
+            let ratio = contrast_ratio(fg, bg);
+            assert!(
+                ratio >= 4.5,
+                "[{mode_name}] {label} contrast {ratio:.2}:1 is below 4.5:1 ({fg:?} on {bg:?})"
+            );
+        }
+
+        let chip_tints = [
+            ("default", None),
+            ("accent", Some(p.accent)),
+            ("accent_cyan", Some(p.accent_cyan)),
+            ("memory", Some(p.memory_tint)),
+            ("disk", Some(p.disk_tint)),
+            ("running", Some(p.running_dot)),
+            ("warning", Some(p.warning_dot)),
+            ("stopped", Some(p.stopped_dot)),
+            ("destructive", Some(p.destructive)),
+        ];
+        for (chip_name, tint) in chip_tints {
+            let (fill, fg, _) = p.chip_colors(tint);
+            let composed_bg = composite_over(fill, p.surface);
+            let ratio = contrast_ratio(fg, composed_bg);
+            assert!(
+                ratio >= 4.5,
+                "[{mode_name}] chip '{chip_name}' contrast {ratio:.2}:1 is below 4.5:1"
+            );
+        }
+    }
+}
+
 #[test]
 fn headless_ui_renders_all_views_and_modals_in_dark_and_light_modes() {
     for mode in [AppearanceMode::Dark, AppearanceMode::Light] {
@@ -183,54 +273,57 @@ fn headless_ui_renders_all_views_and_modals_in_dark_and_light_modes() {
 
         let ctx = egui::Context::default();
 
-        // Profile Overview / Config / Logs tabs
-        for tab in [ProfileTab::Overview, ProfileTab::Config, ProfileTab::Logs] {
-            {
-                let mut st = app.profile_store.state();
-                st.sidebar_selection = Some(SidebarSelection::Overview("default".to_string()));
-                st.selected_profile_tab = tab;
+        // Render at both default (1180x760) and minimum supported size (1080x680)
+        for window_size in [egui::vec2(1180.0, 760.0), egui::vec2(1080.0, 680.0)] {
+            // Profile Overview / Config / Logs tabs
+            for tab in [ProfileTab::Overview, ProfileTab::Config, ProfileTab::Logs] {
+                {
+                    let mut st = app.profile_store.state();
+                    st.sidebar_selection = Some(SidebarSelection::Overview("default".to_string()));
+                    st.selected_profile_tab = tab;
+                }
+                run_frame(&ctx, window_size, |ui| {
+                    app.render_root_ui(ui);
+                });
             }
-            run_frame(&ctx, egui::vec2(1180.0, 760.0), |ui| {
+
+            // Containers view + all 4 inspector tabs
+            {
+                app.profile_store.state().sidebar_selection =
+                    Some(SidebarSelection::Containers("default".to_string()));
+                let first_cid = app.container_store.state().containers[0].id.clone();
+                app.rt.block_on(async {
+                    app.container_store
+                        .select_for_inspection(Some(&first_cid))
+                        .await;
+                });
+            }
+            for insp_tab in [
+                ContainerInspectorTab::Logs,
+                ContainerInspectorTab::Stats,
+                ContainerInspectorTab::Inspect,
+                ContainerInspectorTab::Exec,
+            ] {
+                app.main_ui_state.containers.inspector_tab = insp_tab;
+                run_frame(&ctx, window_size, |ui| {
+                    app.render_root_ui(ui);
+                });
+            }
+
+            // Images view (with pull progress + volumes)
+            {
+                app.profile_store.state().sidebar_selection =
+                    Some(SidebarSelection::Images("default".to_string()));
+                let mut img_st = app.image_store.state();
+                img_st.is_pulling = true;
+                let mut pp = PullProgress::default();
+                pp.ingest("a1b2c3d4e5f6: Downloading [==> ] 12MB/40MB");
+                img_st.pull_progress = Some(pp);
+            }
+            run_frame(&ctx, window_size, |ui| {
                 app.render_root_ui(ui);
             });
         }
-
-        // Containers view + all 4 inspector tabs
-        {
-            app.profile_store.state().sidebar_selection =
-                Some(SidebarSelection::Containers("default".to_string()));
-            let first_cid = app.container_store.state().containers[0].id.clone();
-            app.rt.block_on(async {
-                app.container_store
-                    .select_for_inspection(Some(&first_cid))
-                    .await;
-            });
-        }
-        for insp_tab in [
-            ContainerInspectorTab::Logs,
-            ContainerInspectorTab::Stats,
-            ContainerInspectorTab::Inspect,
-            ContainerInspectorTab::Exec,
-        ] {
-            app.main_ui_state.containers.inspector_tab = insp_tab;
-            run_frame(&ctx, egui::vec2(1180.0, 760.0), |ui| {
-                app.render_root_ui(ui);
-            });
-        }
-
-        // Images view (with pull progress + volumes)
-        {
-            app.profile_store.state().sidebar_selection =
-                Some(SidebarSelection::Images("default".to_string()));
-            let mut img_st = app.image_store.state();
-            img_st.is_pulling = true;
-            let mut pp = PullProgress::default();
-            pp.ingest("a1b2c3d4e5f6: Downloading [==> ] 12MB/40MB");
-            img_st.pull_progress = Some(pp);
-        }
-        run_frame(&ctx, egui::vec2(1180.0, 760.0), |ui| {
-            app.render_root_ui(ui);
-        });
 
         // Menu Bar Popover (360x600)
         {
@@ -286,6 +379,32 @@ fn headless_ui_renders_all_views_and_modals_in_dark_and_light_modes() {
                 app.render_root_ui(ui);
             });
         }
+
+        // Verify Escape closes an active modal
+        app.active_modal = Some(ActiveModal::Settings);
+        let esc_input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1180.0, 760.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(esc_input, |ui| {
+            app.render_root_ui(ui);
+        });
+        out.textures_delta.clear();
+        assert!(
+            app.active_modal.is_none(),
+            "Pressing Escape must dismiss the active modal"
+        );
+
         app.active_modal = None;
         let _unused: HashMap<String, String> = HashMap::new();
     }

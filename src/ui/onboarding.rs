@@ -37,12 +37,15 @@ pub fn render_onboarding(
                             .strong()
                             .color(palette.text_primary),
                     );
-                    ui.label(
-                        RichText::new(
-                            "Install Colima and Docker CLI via Homebrew to provision Linux containers on macOS.",
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Install Colima and Docker CLI via Homebrew to provision Linux containers on macOS.",
+                            )
+                            .size(13.0)
+                            .color(palette.text_secondary),
                         )
-                        .size(13.0)
-                        .color(palette.text_secondary),
+                        .wrap(),
                     );
                 });
             });
@@ -53,12 +56,18 @@ pub fn render_onboarding(
             command_preview_box(ui, palette, "brew install colima docker");
 
             ui.add_space(14.0);
-            ui.collapsing("2  Custom Binary Path (Optional)", |ui| {
+            ui.collapsing("2. Custom Binary Path (Optional)", |ui| {
                 ui_state.show_custom_path = true;
                 let mut colima_override = {
                     let guard = settings.lock().expect("settings lock");
                     guard.data.colima_path_override.clone()
                 };
+                ui.label(
+                    RichText::new("Colima binary path")
+                        .size(12.0)
+                        .strong()
+                        .color(palette.text_primary),
+                );
                 let resp = ui.add(
                     TextEdit::singleline(&mut colima_override)
                         .hint_text("/opt/homebrew/bin/colima")
@@ -71,12 +80,15 @@ pub fn render_onboarding(
                         .expect("settings lock")
                         .set_colima_path_override(colima_override);
                 }
-                ui.label(
-                    RichText::new(
-                        "Leave empty to search default Homebrew paths (/opt/homebrew/bin, /usr/local/bin).",
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Leave empty to search default Homebrew paths (/opt/homebrew/bin, /usr/local/bin).",
+                        )
+                        .size(11.5)
+                        .color(palette.text_secondary),
                     )
-                    .size(11.5)
-                    .color(palette.text_secondary),
+                    .wrap(),
                 );
             });
 

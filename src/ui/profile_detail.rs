@@ -1,6 +1,8 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use egui::{Align, Frame, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit, Ui};
+use egui::{
+    Align, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit, Ui, Vec2,
+};
 
 use crate::core::format::format_bytes_binary;
 use crate::core::theme::{ColimaMetrics, ColimaPalette};
@@ -8,11 +10,23 @@ use crate::models::profile::{ColimaProfile, ColimaStatus};
 use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
 use crate::ui::components::{
-    colima_card, command_preview_box, console_line_text, destructive_button, meta_chip,
-    notice_banner, primary_button, profile_status_badge, resource_gauge_card,
-    section_header, segmented_control, terminal_header, NoticeKind,
+    colima_card, command_preview_box, console_line_text, copy_button, destructive_button_enabled,
+    launchpad_tile, meta_chip, notice_banner, primary_button_enabled, profile_status_badge,
+    resource_gauge_card, secondary_button_enabled, section_header, segmented_control,
+    terminal_header, NoticeKind, UiIcon,
 };
 use crate::ui::sheets::{ActiveModal, DestructiveActionKind, DestructiveConfirmation};
+
+pub enum ConfigIoResult {
+    Loaded {
+        profile: String,
+        result: Result<String, String>,
+    },
+    Saved {
+        profile: String,
+        result: Result<(), String>,
+    },
+}
 
 #[derive(Default)]
 pub struct ProfileDetailUiState {
@@ -24,6 +38,7 @@ pub struct ProfileDetailUiState {
     pub load_error: Option<String>,
     pub show_restart_banner: bool,
     pub loaded_status_key: Option<String>,
+    pub pending_config_io: Arc<Mutex<Option<ConfigIoResult>>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -63,6 +78,12 @@ pub fn render_profile_detail(
     // Hero Header
     Frame::new()
         .fill(palette.surface)
+        .corner_radius(CornerRadius {
+            nw: 11,
+            ne: 11,
+            sw: 0,
+            se: 0,
+        })
         .inner_margin(Margin::symmetric(20, 14))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -75,17 +96,9 @@ pub fn render_profile_detail(
                 profile_status_badge(ui, palette, profile.status);
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let del_btn = ui.add_enabled(
-                        !is_in_flight,
-                        egui::Button::new(
-                            RichText::new("Delete")
-                                .strong()
-                                .color(palette.destructive),
-                        )
-                        .fill(palette.destructive_fill)
-                        .stroke(Stroke::new(1.0, palette.destructive.gamma_multiply(0.35))),
-                    );
-                    if del_btn.clicked() {
+                    if destructive_button_enabled(ui, palette, "Delete", false, !is_in_flight)
+                        .clicked()
+                    {
                         *active_modal = Some(ActiveModal::ConfirmDestructive(
                             DestructiveConfirmation::strong(
                                 format!("Delete profile '{}'?", profile.name),
@@ -101,41 +114,21 @@ pub fn render_profile_detail(
                     }
 
                     if profile.is_running() {
-                        if ui
-                            .add_enabled(
-                                !is_in_flight,
-                                egui::Button::new(
-                                    RichText::new("Stop")
-                                        .strong()
-                                        .color(palette.destructive),
-                                )
-                                .fill(palette.destructive_fill),
-                            )
+                        if destructive_button_enabled(ui, palette, "Stop", false, !is_in_flight)
                             .clicked()
                         {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.stop(&pname).await });
                         }
-                        if ui
-                            .add_enabled(!is_in_flight, egui::Button::new("Restart"))
-                            .clicked()
+                        if secondary_button_enabled(ui, palette, "Restart", !is_in_flight).clicked()
                         {
                             profile_store.state().selected_profile_tab = ProfileTab::Logs;
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.restart(&pname).await });
                         }
-                    } else if ui
-                        .add_enabled(
-                            !is_in_flight,
-                            egui::Button::new(
-                                RichText::new("Start VM")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.accent),
-                        )
+                    } else if primary_button_enabled(ui, palette, "Start VM", !is_in_flight)
                         .clicked()
                     {
                         profile_store.state().selected_profile_tab = ProfileTab::Logs;
@@ -144,13 +137,18 @@ pub fn render_profile_detail(
                         rt.spawn(async move { store.start(&pname).await });
                     }
 
-                    if ui
-                        .add_enabled(
-                            profile.is_running() && !is_in_flight,
-                            egui::Button::new("Open shell"),
-                        )
-                        .clicked()
-                    {
+                    let shell_resp = secondary_button_enabled(
+                        ui,
+                        palette,
+                        "Open shell",
+                        profile.is_running() && !is_in_flight,
+                    );
+                    let shell_resp = if !profile.is_running() {
+                        shell_resp.on_disabled_hover_text("Start the profile to open an SSH shell")
+                    } else {
+                        shell_resp.on_hover_text("Open VM SSH shell in Terminal")
+                    };
+                    if shell_resp.clicked() {
                         profile_store.open_shell(&profile.name);
                     }
 
@@ -322,24 +320,20 @@ fn render_overview_tab(
                     mem_fraction,
                     palette.memory_tint,
                 );
-                let mount_sub = status
-                    .and_then(|s| s.mount_type.as_deref())
-                    .map(|m| format!("{m} · Dynamic disk"))
-                    .unwrap_or_else(|| "Dynamic virtual disk".to_string());
                 resource_gauge_card(
                     &mut cols[2],
                     palette,
                     "Storage",
                     &disk_value,
-                    &mount_sub,
+                    "Dynamic virtual disk",
                     status.and_then(|s| s.mount_type.as_deref()),
                     None,
                     palette.disk_tint,
                 );
                 let engine_sub = if k8s_enabled {
-                    "Kubernetes cluster active"
+                    "Kubernetes active"
                 } else {
-                    "Container runtime ready"
+                    "Container runtime"
                 };
                 let engine_badge = if k8s_enabled {
                     Some("K8s")
@@ -366,24 +360,31 @@ fn render_overview_tab(
                 colima_card(&mut cols[0], palette, 14, None, |ui| {
                     section_header(ui, palette, "Quick Launchpad", |_| {});
                     ui.add_space(8.0);
+                    let disabled_tip = Some("Start the VM to use this action");
                     ui.columns(2, |tiles| {
-                        if tiles[0]
-                            .add_enabled(
-                                profile.is_running(),
-                                egui::Button::new("Open Shell\nTerminal SSH")
-                                    .min_size(egui::vec2(tiles[0].available_width(), 44.0)),
-                            )
-                            .clicked()
+                        if launchpad_tile(
+                            &mut tiles[0],
+                            palette,
+                            UiIcon::Terminal,
+                            "Open Shell",
+                            "Terminal SSH",
+                            profile.is_running(),
+                            disabled_tip,
+                        )
+                        .clicked()
                         {
                             profile_store.open_shell(&profile.name);
                         }
-                        if tiles[1]
-                            .add_enabled(
-                                profile.is_running(),
-                                egui::Button::new("Containers\nStacks & logs")
-                                    .min_size(egui::vec2(tiles[1].available_width(), 44.0)),
-                            )
-                            .clicked()
+                        if launchpad_tile(
+                            &mut tiles[1],
+                            palette,
+                            UiIcon::Boxes,
+                            "Containers",
+                            "Stacks & logs",
+                            profile.is_running(),
+                            disabled_tip,
+                        )
+                        .clicked()
                         {
                             profile_store.state().sidebar_selection =
                                 Some(SidebarSelection::Containers(profile.name.clone()));
@@ -391,23 +392,30 @@ fn render_overview_tab(
                     });
                     ui.add_space(6.0);
                     ui.columns(2, |tiles| {
-                        if tiles[0]
-                            .add_enabled(
-                                profile.is_running(),
-                                egui::Button::new("Images\nLayers & pull")
-                                    .min_size(egui::vec2(tiles[0].available_width(), 44.0)),
-                            )
-                            .clicked()
+                        if launchpad_tile(
+                            &mut tiles[0],
+                            palette,
+                            UiIcon::Layers,
+                            "Images",
+                            "Layers & pull",
+                            profile.is_running(),
+                            disabled_tip,
+                        )
+                        .clicked()
                         {
                             profile_store.state().sidebar_selection =
                                 Some(SidebarSelection::Images(profile.name.clone()));
                         }
-                        if tiles[1]
-                            .add(
-                                egui::Button::new("Config\ncolima.yaml")
-                                    .min_size(egui::vec2(tiles[1].available_width(), 44.0)),
-                            )
-                            .clicked()
+                        if launchpad_tile(
+                            &mut tiles[1],
+                            palette,
+                            UiIcon::Sliders,
+                            "Config",
+                            "colima.yaml",
+                            true,
+                            None,
+                        )
+                        .clicked()
                         {
                             profile_store.state().selected_profile_tab = ProfileTab::Config;
                         }
@@ -546,6 +554,7 @@ fn hardware_tile(ui: &mut Ui, palette: &ColimaPalette, title: &str, value: &str)
         .corner_radius(CornerRadius::same(9))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new(title)
                     .size(10.0)
@@ -569,25 +578,82 @@ fn endpoint_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str) 
         .inner_margin(Margin::symmetric(10, 7))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(label)
-                            .size(10.0)
-                            .strong()
-                            .color(palette.text_secondary),
-                    );
-                    ui.label(RichText::new(value).monospace().size(11.5));
-                });
+                ui.label(
+                    RichText::new(label)
+                        .size(10.0)
+                        .strong()
+                        .color(palette.text_secondary),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("Copy").clicked() {
-                        ui.ctx().copy_text(value.to_string());
-                    }
+                    copy_button(ui, palette, ("endpoint_copy", label, value), "Copy", value);
                 });
             });
+            ui.add(
+                egui::Label::new(
+                    RichText::new(value)
+                        .monospace()
+                        .size(11.5)
+                        .color(palette.text_primary),
+                )
+                .wrap(),
+            );
         });
 }
 
-use egui::CornerRadius;
+fn poll_pending_config_io(
+    profile: &ColimaProfile,
+    profile_store: &Arc<ProfileStore>,
+    ui_state: &mut ProfileDetailUiState,
+) {
+    let completed = ui_state
+        .pending_config_io
+        .lock()
+        .expect("pending config io")
+        .take();
+    if let Some(ev) = completed {
+        match ev {
+            ConfigIoResult::Loaded {
+                profile: loaded_for,
+                result,
+            } => {
+                if loaded_for == profile.name {
+                    ui_state.is_loading_config = false;
+                    let draft = profile_store.state().config_drafts.get(&profile.name).cloned();
+                    match result {
+                        Ok(contents) => {
+                            ui_state.loaded_text = contents.clone();
+                            ui_state.yaml_text = draft.unwrap_or(contents);
+                        }
+                        Err(err) => {
+                            ui_state.loaded_text.clear();
+                            ui_state.yaml_text = draft.unwrap_or_default();
+                            ui_state.load_error = Some(format!("Unable to read colima.yaml: {err}"));
+                        }
+                    }
+                }
+            }
+            ConfigIoResult::Saved {
+                profile: saved_for,
+                result,
+            } => {
+                ui_state.is_saving_config = false;
+                if saved_for == profile.name {
+                    match result {
+                        Ok(()) => {
+                            ui_state.loaded_text = ui_state.yaml_text.clone();
+                            profile_store.state().config_drafts.remove(&profile.name);
+                            ui_state.show_restart_banner = true;
+                            ui_state.load_error = None;
+                        }
+                        Err(err) => {
+                            ui_state.load_error = Some(format!("Failed to save colima.yaml: {err}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 fn render_config_tab(
     ui: &mut Ui,
@@ -597,10 +663,12 @@ fn render_config_tab(
     ui_state: &mut ProfileDetailUiState,
     rt: &tokio::runtime::Handle,
 ) {
+    poll_pending_config_io(profile, profile_store, ui_state);
+
     if ui_state.loaded_config_profile.as_deref() != Some(profile.name.as_str()) {
         ui_state.loaded_config_profile = Some(profile.name.clone());
         ui_state.show_restart_banner = false;
-        trigger_config_reload(profile, profile_store, ui_state, rt);
+        trigger_config_reload(ui.ctx(), profile, profile_store, ui_state, rt);
     }
 
     let has_unsaved = ui_state.yaml_text != ui_state.loaded_text;
@@ -628,7 +696,7 @@ fn render_config_tab(
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if profile.is_running()
                             && !is_in_flight
-                            && primary_button(ui, palette, "Restart Profile").clicked()
+                            && primary_button_enabled(ui, palette, "Restart Profile", true).clicked()
                         {
                             ui_state.show_restart_banner = false;
                             profile_store.state().selected_profile_tab = ProfileTab::Logs;
@@ -654,61 +722,54 @@ fn render_config_tab(
             .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
             .show(ui, |ui| {
                 terminal_header(ui, palette, &config_path, false, |ui| {
-                    if ui
-                        .add_enabled(
-                            !ui_state.is_loading_config && !ui_state.is_saving_config && has_unsaved,
-                            egui::Button::new(
-                                RichText::new("Save").strong().color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.accent),
-                        )
-                        .clicked()
-                    {
+                    let save_enabled =
+                        !ui_state.is_loading_config && !ui_state.is_saving_config && has_unsaved;
+                    if primary_button_enabled(ui, palette, "Save", save_enabled).clicked() {
                         ui_state.is_saving_config = true;
                         let store = Arc::clone(profile_store);
                         let pname = profile.name.clone();
                         let text = ui_state.yaml_text.clone();
-                        let res = rt.block_on(async move { store.write_config(&text, &pname).await });
-                        ui_state.is_saving_config = false;
-                        match res {
-                            Ok(()) => {
-                                ui_state.loaded_text = ui_state.yaml_text.clone();
-                                profile_store.state().config_drafts.remove(&profile.name);
-                                ui_state.show_restart_banner = true;
-                                ui_state.load_error = None;
-                            }
-                            Err(err) => {
-                                ui_state.load_error =
-                                    Some(format!("Failed to save colima.yaml: {err}"));
-                            }
-                        }
+                        let pending = Arc::clone(&ui_state.pending_config_io);
+                        let ctx = ui.ctx().clone();
+                        rt.spawn(async move {
+                            let res = store.write_config(&text, &pname).await.map_err(|e| e.to_string());
+                            *pending.lock().expect("pending config io") = Some(ConfigIoResult::Saved {
+                                profile: pname,
+                                result: res,
+                            });
+                            ctx.request_repaint();
+                        });
                     }
 
-                    if ui
-                        .add_enabled(
-                            !ui_state.is_loading_config && !ui_state.is_saving_config,
-                            egui::Button::new("Reload"),
-                        )
-                        .clicked()
+                    if secondary_button_enabled(
+                        ui,
+                        palette,
+                        "Reload",
+                        !ui_state.is_loading_config && !ui_state.is_saving_config,
+                    )
+                    .clicked()
                     {
                         profile_store.state().config_drafts.remove(&profile.name);
-                        trigger_config_reload(profile, profile_store, ui_state, rt);
+                        trigger_config_reload(ui.ctx(), profile, profile_store, ui_state, rt);
                     }
 
-                    if ui.small_button("Copy path").clicked() {
-                        ui.ctx().copy_text(config_path.clone());
-                    }
+                    copy_button(ui, palette, "copy_config_path", "Copy path", &config_path);
 
-                    if has_unsaved {
+                    if ui_state.is_loading_config || ui_state.is_saving_config {
+                        ui.spinner();
+                    } else if has_unsaved {
                         meta_chip(ui, palette, "Unsaved", false, Some(palette.warning_dot));
                     }
                 });
 
                 ScrollArea::vertical().show(ui, |ui| {
+                    let min_h = ui.available_height().max(380.0);
                     let resp = ui.add_sized(
-                        ui.available_size(),
+                        Vec2::new(ui.available_width(), min_h),
                         TextEdit::multiline(&mut ui_state.yaml_text)
                             .font(egui::TextStyle::Monospace)
+                            .text_color(palette.console_body_text)
+                            .background_color(palette.console_background)
                             .code_editor(),
                     );
                     if resp.changed() && !ui_state.is_loading_config {
@@ -726,6 +787,7 @@ fn render_config_tab(
 }
 
 fn trigger_config_reload(
+    ctx: &egui::Context,
     profile: &ColimaProfile,
     profile_store: &Arc<ProfileStore>,
     ui_state: &mut ProfileDetailUiState,
@@ -735,20 +797,16 @@ fn trigger_config_reload(
     ui_state.load_error = None;
     let store = Arc::clone(profile_store);
     let pname = profile.name.clone();
-    let res = rt.block_on(async move { store.read_config(&pname).await });
-    ui_state.is_loading_config = false;
-    let draft = profile_store.state().config_drafts.get(&profile.name).cloned();
-    match res {
-        Ok(contents) => {
-            ui_state.loaded_text = contents.clone();
-            ui_state.yaml_text = draft.unwrap_or(contents);
-        }
-        Err(err) => {
-            ui_state.loaded_text.clear();
-            ui_state.yaml_text = draft.unwrap_or_default();
-            ui_state.load_error = Some(format!("Unable to read colima.yaml: {err}"));
-        }
-    }
+    let pending = Arc::clone(&ui_state.pending_config_io);
+    let ctx_clone = ctx.clone();
+    rt.spawn(async move {
+        let res = store.read_config(&pname).await.map_err(|e| e.to_string());
+        *pending.lock().expect("pending config io") = Some(ConfigIoResult::Loaded {
+            profile: pname,
+            result: res,
+        });
+        ctx_clone.request_repaint();
+    });
 }
 
 fn render_logs_tab(
@@ -768,23 +826,23 @@ fn render_logs_tab(
                 terminal_header(
                     ui,
                     palette,
-                    &format!("colima — {} ({} lines)", profile.name, lines.len()),
+                    &format!("colima · {} ({} lines)", profile.name, lines.len()),
                     is_in_flight,
                     |ui| {
-                        if ui
-                            .add_enabled(!lines.is_empty(), egui::Button::new("Clear"))
+                        if secondary_button_enabled(ui, palette, "Clear", !lines.is_empty())
                             .clicked()
                         {
                             profile_store.clear_logs(&profile.name);
                         }
-                        if ui
-                            .add_enabled(!lines.is_empty(), egui::Button::new("Copy"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(lines.join("\n"));
+                        if !lines.is_empty() {
+                            let joined = lines.join("\n");
+                            copy_button(ui, palette, ("profile_logs_copy", &profile.name), "Copy", &joined);
+                        } else {
+                            secondary_button_enabled(ui, palette, "Copy", false);
                         }
                         if is_in_flight
-                            && destructive_button(ui, palette, "Cancel", false).clicked()
+                            && destructive_button_enabled(ui, palette, "Cancel", false, true)
+                                .clicked()
                         {
                             profile_store.cancel_action(&profile.name);
                         }
@@ -800,9 +858,7 @@ fn render_logs_tab(
                                     RichText::new("No output yet.")
                                         .monospace()
                                         .strong()
-                                        .color(egui::Color32::from_rgba_unmultiplied(
-                                            255, 255, 255, 195,
-                                        )),
+                                        .color(palette.console_title_text),
                                 );
                                 ui.label(
                                     RichText::new(format!(
@@ -811,9 +867,7 @@ fn render_logs_tab(
                                     ))
                                     .monospace()
                                     .size(11.5)
-                                    .color(egui::Color32::from_rgba_unmultiplied(
-                                        255, 255, 255, 115,
-                                    )),
+                                    .color(palette.console_muted_text),
                                 );
                             } else {
                                 for (idx, line) in lines.iter().enumerate() {
@@ -822,9 +876,7 @@ fn render_logs_tab(
                                             RichText::new(format!("{:>3}", idx + 1))
                                                 .monospace()
                                                 .size(11.0)
-                                                .color(egui::Color32::from_rgba_unmultiplied(
-                                                    255, 255, 255, 72,
-                                                )),
+                                                .color(palette.console_line_number),
                                         );
                                         console_line_text(ui, palette, line);
                                     });

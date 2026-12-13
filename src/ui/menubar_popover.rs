@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use egui::{Align, ComboBox, Frame, Layout, Margin, RichText, ScrollArea, Stroke, Ui};
+use egui::{Align, ComboBox, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Stroke, Ui, Vec2};
 
 use crate::core::format::format_bytes_binary;
 use crate::core::settings::AppSettings;
@@ -10,8 +10,9 @@ use crate::models::profile::ColimaProfile;
 use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, SidebarSelection};
 use crate::ui::components::{
-    brand_mark, colima_card, destructive_button, empty_state, meta_chip, notice_banner,
-    primary_button, profile_status_badge, secondary_button, NoticeKind,
+    brand_mark, colima_card, destructive_button_enabled, empty_state, icon_button, meta_chip,
+    notice_banner, primary_button, primary_button_enabled, profile_status_badge, secondary_button,
+    NoticeKind, UiIcon,
 };
 use crate::ui::onboarding::{render_onboarding, OnboardingUiState};
 
@@ -72,37 +73,52 @@ pub fn render_menubar_popover(
         .fill(palette.surface)
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                brand_mark(ui, palette, 32.0);
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Colima UI").strong().size(14.5));
-                        if running_count > 0 {
-                            meta_chip(
-                                ui,
-                                palette,
-                                &format!("{running_count} active"),
-                                true,
-                                Some(palette.running_dot),
+            let left_w = (ui.available_width() - 96.0).max(120.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(left_w, 0.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        brand_mark(ui, palette, 32.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Colima UI").strong().size(14.5));
+                                if running_count > 0 {
+                                    meta_chip(
+                                        ui,
+                                        palette,
+                                        &format!("{running_count} active"),
+                                        true,
+                                        Some(palette.running_dot),
+                                    );
+                                }
+                            });
+                            let plural = if profiles.len() == 1 { "" } else { "s" };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} VM{plural} · {}C · {} GB",
+                                    profiles.len(),
+                                    host.cpu_count,
+                                    host.memory_gb
+                                ))
+                                .monospace()
+                                .size(11.0)
+                                .color(palette.text_secondary),
                             );
-                        }
-                    });
-                    let plural = if profiles.len() == 1 { "" } else { "s" };
-                    ui.label(
-                        RichText::new(format!(
-                            "{} VM{plural} · {}C · {} GB",
-                            profiles.len(),
-                            host.cpu_count,
-                            host.memory_gb
-                        ))
-                        .monospace()
-                        .size(11.0)
-                        .color(palette.text_secondary),
-                    );
-                });
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if secondary_button(ui, palette, "↻").clicked() {
+                        });
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    if icon_button(
+                        ui,
+                        palette,
+                        UiIcon::Refresh,
+                        "Refresh profiles",
+                        true,
+                        None,
+                    )
+                    .clicked()
+                    {
                         let store = Arc::clone(profile_store);
                         rt.spawn(async move { store.refresh(false).await });
                     }
@@ -112,7 +128,10 @@ pub fn render_menubar_popover(
                         .data
                         .appearance_mode
                         .label();
-                    if secondary_button(ui, palette, mode_label).clicked() {
+                    if secondary_button(ui, palette, mode_label)
+                        .on_hover_text(format!("Appearance: {mode_label} (click to switch)"))
+                        .clicked()
+                    {
                         let mut guard = settings.lock().expect("settings lock");
                         let next = guard.data.appearance_mode.cycle_next();
                         guard.set_appearance_mode(next);
@@ -175,7 +194,7 @@ pub fn render_menubar_popover(
                     intent = PopoverIntent::OpenNewProfile;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if destructive_button(ui, palette, "Quit", false).clicked() {
+                    if destructive_button_enabled(ui, palette, "Quit", false, true).clicked() {
                         intent = PopoverIntent::Quit;
                     }
                     if primary_button(ui, palette, "Open window").clicked() {
@@ -250,45 +269,30 @@ fn render_popover_profile_card(
         },
         |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&profile.name).strong().size(14.0));
-                profile_status_badge(ui, palette, profile.status);
-
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if profile.is_running() {
-                        if ui
-                            .add_enabled(
-                                !is_in_flight,
-                                egui::Button::new(
-                                    RichText::new("Stop")
-                                        .strong()
-                                        .color(palette.destructive),
-                                )
-                                .fill(palette.destructive_fill),
-                            )
+                        if destructive_button_enabled(ui, palette, "Stop", false, !is_in_flight)
                             .clicked()
                         {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.stop(&pname).await });
                         }
-                        if ui
-                            .add_enabled(!is_in_flight, egui::Button::new("↻"))
-                            .clicked()
+                        if icon_button(
+                            ui,
+                            palette,
+                            UiIcon::Refresh,
+                            "Restart profile",
+                            !is_in_flight,
+                            None,
+                        )
+                        .clicked()
                         {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.restart(&pname).await });
                         }
-                    } else if ui
-                        .add_enabled(
-                            !is_in_flight,
-                            egui::Button::new(
-                                RichText::new("Start")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.accent),
-                        )
+                    } else if primary_button_enabled(ui, palette, "Start", !is_in_flight)
                         .clicked()
                     {
                         let store = Arc::clone(profile_store);
@@ -299,6 +303,22 @@ fn render_popover_profile_card(
                     if is_in_flight {
                         ui.spinner();
                     }
+
+                    let rem_w = ui.available_width().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(rem_w, ui.available_height()),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&profile.name).strong().size(14.0),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&profile.name);
+                            profile_status_badge(ui, palette, profile.status);
+                        },
+                    );
                 });
             });
 
@@ -389,28 +409,17 @@ fn render_popover_profile_card(
                                     .state()
                                     .is_popover_container_in_flight(&container.id, &profile.name);
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new("●")
-                                            .size(9.0)
-                                            .color(palette.running_dot),
-                                    );
-                                    ui.label(
-                                        RichText::new(container.display_name())
-                                            .strong()
-                                            .size(12.0),
-                                    );
-                                    for port in container.published_ports.iter().take(2) {
-                                        if let Some(url) = port.browser_url()
-                                            && ui.small_button(format!("{} ↗", port.label())).clicked()
-                                        {
-                                            let _ = open::that(&url);
-                                        }
-                                    }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if is_stopping {
                                             ui.spinner();
-                                        } else if destructive_button(ui, palette, "Stop", false)
-                                            .clicked()
+                                        } else if destructive_button_enabled(
+                                            ui,
+                                            palette,
+                                            "Stop",
+                                            false,
+                                            true,
+                                        )
+                                        .clicked()
                                         {
                                             let store = Arc::clone(profile_store);
                                             let cid = container.id.clone();
@@ -419,6 +428,47 @@ fn render_popover_profile_card(
                                                 store.stop_popover_container(&cid, &pname).await;
                                             });
                                         }
+
+                                        for port in container.published_ports.iter().take(1) {
+                                            if let Some(url) = port.browser_url() {
+                                                let btn_resp = ui
+                                                    .small_button(format!("{} ↗", port.label()))
+                                                    .on_hover_text(&url);
+                                                if btn_resp.hovered() {
+                                                    ui.ctx()
+                                                        .set_cursor_icon(CursorIcon::PointingHand);
+                                                }
+                                                if btn_resp.clicked() {
+                                                    let _ = open::that(&url);
+                                                }
+                                            }
+                                        }
+
+                                        let rem_w = ui.available_width().max(70.0);
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(rem_w, ui.available_height()),
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                let (dot_rect, _) = ui.allocate_exact_size(
+                                                    Vec2::splat(8.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(
+                                                    dot_rect.center(),
+                                                    3.5,
+                                                    palette.running_dot,
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(container.display_name())
+                                                            .strong()
+                                                            .size(12.0),
+                                                    )
+                                                    .truncate(),
+                                                )
+                                                .on_hover_text(container.display_name());
+                                            },
+                                        );
                                     });
                                 });
                             }
