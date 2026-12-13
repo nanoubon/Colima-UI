@@ -1,6 +1,4 @@
-DerivedData/
+/target/
 .DS_Store
-*.xcuserdata
-.build/
-xcuserdata/
 build/
+*.dmg

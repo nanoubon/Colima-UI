@@ -2,11 +2,11 @@
 
 Native macOS menu bar and desktop application for managing [Colima](https://github.com/abiosoft/colima) profiles, containers, and images without leaving the GUI.
 
-Built with pure Swift and SwiftUI for macOS 14 Sonoma+ (Apple Silicon & Intel) with zero third-party dependencies.
+Built in pure Rust (`eframe` / `egui`, `tray-icon`, `tokio`) for macOS 14 Sonoma+ (Apple Silicon & Intel).
 
 ## Features
 
-- **Menu Bar Popover (`360×600`)**
+- **Menu Bar Popover (`360×600`) & Native Tray Menu**
   - Live profile status cards with runtime, VM type, architecture, CPU, memory, and disk summary
   - Quick Start / Stop / Restart controls with per-item in-flight locking
   - Running containers preview (up to 5 per running profile) with quick Stop and published port links
@@ -19,9 +19,9 @@ Built with pure Swift and SwiftUI for macOS 14 Sonoma+ (Apple Silicon & Intel) w
 - **Container Management**
   - Compose project grouping (`com.docker.compose.project`) with collapsible group actions (Start all, Stop all, Remove all) + Standalone group
   - Start, Stop, Restart, Pause/Unpause, Kill, Remove, Prune, and bulk multi-select Stop/Remove
-  - Right-hand Inspector with live Logs streaming (`--follow`, search, copy, clear), Swift Charts CPU & Memory sparklines + Net/Block I/O, Inspect (with secret masking for `PASSWORD`, `SECRET`, `TOKEN`, `KEY` env vars), and Exec shell in `Terminal.app`
+  - Right-hand Inspector with live Logs streaming (`--follow`, search, copy, clear), CPU & Memory sparkline charts + Net/Block I/O, Inspect (with secret masking for `PASSWORD`, `SECRET`, `TOKEN`, `KEY` env vars), and Exec shell in `Terminal.app`
   - Clickable published port chips opening `http://localhost:<port>`
-  - Supports both Docker runtime (`docker --context`) and containerd runtime (`colima nerdctl -p <profile>`)
+  - Supports both Docker runtime (`docker --context`) and containerd runtime (`colima nerdctl -p <profile> --`)
 - **Image Management**
   - List images with "In use" tracking against active containers
   - Pull images with per-layer progress parsing and cancellation
@@ -29,16 +29,14 @@ Built with pure Swift and SwiftUI for macOS 14 Sonoma+ (Apple Silicon & Intel) w
   - Tag, inspect, layer history, disk usage summary (`docker system df`), and dangling / unused prune
   - Volumes list on the Images page with remove and "prune unused volumes" (`volume prune -a`, strong confirmation)
 - **Native macOS Integration**
-  - Keyboard shortcuts: `⌘N` New profile, `⌘R` Refresh, `⌘L` Logs
-  - Launch at Login via `SMAppService.mainApp`
+  - Keyboard shortcuts: `⌘N` New profile, `⌘R` Refresh, `⌘L` Logs, `⌘,` Settings, `⌘Q` Quit
+  - Launch at Login via `~/Library/LaunchAgents/com.colimaui.app.plist`
   - Binary path overrides in Settings (`colima` / `docker`)
   - Quit confirmation prompt when background operations are active
 
 ## Runtime Dependencies
 
-Colima UI invokes the external `colima` and `docker` CLIs directly (App Sandbox is disabled so external binaries can be executed).
-
-Install both via Homebrew:
+Colima UI invokes the external `colima` and `docker` CLIs directly. Install both via Homebrew:
 
 ```bash
 brew install colima docker
@@ -52,61 +50,53 @@ Colima UI follows a strict 5-layer unidirectional architecture where each layer 
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ 1. Views (SwiftUI)                                       │
-│    MenuBarRootView, MainWindowView, ContainersView,      │
-│    ImagesView, Sheets (read-only state, send actions)    │
+│ 1. UI (src/ui/)                                          │
+│    ColimaUiApp, MainWindow, MenuBarPopover, Views,       │
+│    Sheets, TrayController                                │
 ├──────────────────────────────────────────────────────────┤
-│ 2. Stores (@Observable @MainActor)                       │
+│ 2. Stores (src/stores/)                                  │
 │    ProfileStore, ContainerStore, ImageStore              │
 │    (UI state, 3s/5s visibility-scoped polling, locks)    │
 ├──────────────────────────────────────────────────────────┤
-│ 3. Services / Engines (actor / protocol)                 │
-│    ColimaService, ContainerEngine                        │
-│    (CLIContainerEngine), TerminalLauncher                │
+│ 3. Services / Engines (src/services/)                    │
+│    ColimaService, ContainerEngine (CLIContainerEngine),  │
+│    TerminalLauncher                                      │
 ├──────────────────────────────────────────────────────────┤
-│ 4. Models (Sendable, Decodable)                          │
+│ 4. Models (src/models/)                                  │
 │    ColimaProfile, ColimaStatus, Container, DockerImage   │
 ├──────────────────────────────────────────────────────────┤
-│ 5. Core (CommandRunner protocol)                         │
-│    ProcessRunner / MockRunner, BinaryLocator, AppLogger  │
+│ 5. Core (src/core/)                                      │
+│    CommandRunner (ProcessRunner), BinaryLocator,         │
+│    AppSettings, LaunchAtLoginManager, Theme              │
 └──────────────────────────────────────────────────────────┘
 ```
 
-All CLI execution flows through `CommandRunner` (`ProcessRunner` in production, `MockRunner` in unit tests) passing argument arrays (`[String]`) directly to `Foundation.Process` without shell interpolation.
+All CLI execution flows through `CommandRunner` (`ProcessRunner` in production, `MockRunner` in tests) passing argument arrays (`&[String]`) directly to `tokio::process::Command` without shell interpolation.
 
 ## Building & Testing
 
 ### Prerequisites
 
 - macOS 14.0+
-- Xcode 16+ (Swift 6.0)
+- Rust toolchain (`rustc` / `cargo`, edition 2024)
 
-### Build (Debug)
+### Check & Build
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcodebuild -project ColimaUI.xcodeproj -scheme ColimaUI -configuration Debug -destination 'platform=macOS' clean build
+cargo check
+cargo build --release
 ```
 
-### Run Unit Tests
+### Run Unit & Headless UI Tests
 
-All unit tests run offline using `MockRunner` and captured JSON/text fixtures—no running Colima VM is required:
-
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcodebuild -project ColimaUI.xcodeproj -scheme ColimaUI -configuration Debug -destination 'platform=macOS' test
-```
-
-### Build (Release)
+All tests run offline using `MockRunner`, captured JSON/text fixtures, and headless `egui` frames—no running Colima VM is required:
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcodebuild -project ColimaUI.xcodeproj -scheme ColimaUI -configuration Release -destination 'platform=macOS' build
+cargo test
+cargo clippy --all-targets -- -D warnings
 ```
 
 ## Distribution, Signing & Notarization
-
-Because Colima UI disables the App Sandbox (`com.apple.security.app-sandbox = false`) to execute `colima` and `docker`, it is distributed outside the Mac App Store as a signed and notarized `.dmg`.
 
 ### Local Unsigned Smoke-Test DMG
 
@@ -116,22 +106,11 @@ Because Colima UI disables the App Sandbox (`com.apple.security.app-sandbox = fa
 
 ### Signed & Notarized DMG
 
-1. Store your notarization credentials in the macOS Keychain once:
+```bash
+./scripts/build-dmg.sh \
+  --sign-identity "Developer ID Application: Your Name (YOURTEAMID)" \
+  --team-id "YOURTEAMID" \
+  --notary-profile "colima-ui-notary"
+```
 
-   ```bash
-   xcrun notarytool store-credentials "colima-ui-notary" \
-     --apple-id "you@example.com" \
-     --team-id "YOURTEAMID" \
-     --password "app-specific-password"
-   ```
-
-2. Build, sign with Hardened Runtime, package into a `.dmg`, notarize, and staple:
-
-   ```bash
-   ./scripts/build-dmg.sh \
-     --sign-identity "Developer ID Application: Your Name (YOURTEAMID)" \
-     --team-id "YOURTEAMID" \
-     --notary-profile "colima-ui-notary"
-   ```
-
-Output artifacts are written to `build/release/` (`ColimaUI.xcarchive` and `ColimaUI-<version>.dmg`) along with a SHA-256 checksum.
+Output artifacts are written to `build/release/` (`ColimaUI.app` and `ColimaUI-<version>.dmg`) along with a SHA-256 checksum.
