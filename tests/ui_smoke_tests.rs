@@ -397,3 +397,26 @@ fn custom_controls_expose_screen_reader_labels() {
     assert!(button_labels.contains(&"Refresh profiles".to_string()), "{button_labels:?}");
     assert!(button_labels.contains(&"Open Shell".to_string()), "{button_labels:?}");
 }
+
+#[test]
+fn creating_profile_stays_selected_until_colima_lists_it() {
+    let (mut app, _dir) = make_test_app(false);
+    app.rt.block_on(app.profile_store.refresh(false));
+    assert!(!app.profile_store.state().profiles.iter().any(|p| p.name == "new-vm"));
+    // What "Create & Start" does on the UI thread; `colima start new-vm` then runs for minutes.
+    let config = colima_ui::models::profile_create::ProfileCreateConfig {
+        name: "new-vm".to_string(),
+        ..Default::default()
+    };
+    app.profile_store.begin_create(&config);
+    app.rt.block_on(app.profile_store.refresh(false)); // the 5s poll: `colima list` lacks new-vm
+    let ctx = egui::Context::default();
+    run_frame(&ctx, egui::vec2(1369.0, 1095.0), |ui| app.render_root_ui(ui));
+    let selected = app.profile_store.state().sidebar_selection.clone();
+    assert_eq!(
+        selected.as_ref().map(|s| s.profile_name().to_string()).as_deref(),
+        Some("new-vm"),
+        "the profile being created must stay selected so its start log is visible"
+    );
+    assert!(app.profile_store.state().profiles.iter().any(|p| p.name == "new-vm"), "and listed in the sidebar");
+}

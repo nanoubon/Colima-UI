@@ -9,7 +9,7 @@ use crate::core::binary_locator::{BinaryKind, BinaryLocating, BinaryResolution};
 use crate::core::command_runner::{CommandRunner, ProcessRunner};
 use crate::core::error::CommandError;
 use crate::models::container::Container;
-use crate::models::profile::{ColimaProfile, ColimaStatus, DockerContext};
+use crate::models::profile::{ColimaProfile, ColimaStatus, DockerContext, ProfileStatus};
 use crate::models::profile_create::ProfileCreateConfig;
 use crate::services::cli_container_engine::CLIContainerEngine;
 use crate::services::colima_service::{ColimaService, ColimaServicing};
@@ -59,6 +59,9 @@ pub struct ProfileStoreState {
     pub docker_contexts: Vec<DockerContext>,
     pub binary_resolution: BinaryResolution,
     pub in_flight_profiles: HashSet<String>,
+    /// Profiles whose `colima start` is still running and that `colima list` may not report yet.
+    /// Merged into `profiles` so the new profile is selectable and its start log visible.
+    pub creating_profiles: Vec<ColimaProfile>,
     pub is_loading: bool,
     pub last_error: Option<String>,
 
@@ -132,6 +135,7 @@ impl ProfileStore {
                 docker_contexts: Vec::new(),
                 binary_resolution,
                 in_flight_profiles: HashSet::new(),
+                creating_profiles: Vec::new(),
                 is_loading: false,
                 last_error: None,
                 sidebar_selection: None,
@@ -173,6 +177,7 @@ impl ProfileStore {
                 docker_contexts: Vec::new(),
                 binary_resolution,
                 in_flight_profiles: HashSet::new(),
+                creating_profiles: Vec::new(),
                 is_loading: false,
                 last_error: None,
                 sidebar_selection: None,
@@ -350,7 +355,12 @@ impl ProfileStore {
                 st.is_loading = false;
             }
             match profiles_result {
-                Ok(next_profiles) => {
+                Ok(mut next_profiles) => {
+                    for pending in &st.creating_profiles {
+                        if !next_profiles.iter().any(|p| p.name == pending.name) {
+                            next_profiles.push(pending.clone());
+                        }
+                    }
                     if st.profiles != next_profiles {
                         st.profiles = next_profiles;
                     }
@@ -427,8 +437,34 @@ impl ProfileStore {
         .await;
     }
 
+    /// Shows the profile `config` will create, selected on its Logs tab, before `colima list`
+    /// knows it. Call it on the UI thread before spawning `create_and_start`; repeat calls are no-ops.
+    pub fn begin_create(&self, config: &ProfileCreateConfig) {
+        {
+            let mut st = self.state();
+            if !st.creating_profiles.iter().any(|p| p.name == config.name) {
+                const GIB: i64 = 1024 * 1024 * 1024;
+                let mut pending = ColimaProfile::new(config.name.clone(), ProfileStatus::Stopped);
+                pending.arch = Some(config.arch.as_str().to_string());
+                pending.cpus = i32::try_from(config.cpu).ok();
+                pending.memory = i64::try_from(config.memory_gb).ok().map(|gb| gb * GIB);
+                pending.disk = i64::try_from(config.disk_gb).ok().map(|gb| gb * GIB);
+                pending.runtime = Some(config.runtime.as_str().to_string());
+                if !st.profiles.iter().any(|p| p.name == pending.name) {
+                    st.profiles.push(pending.clone());
+                }
+                st.creating_profiles.push(pending);
+            }
+            st.sidebar_selection = Some(SidebarSelection::Overview(config.name.clone()));
+            st.selected_profile_tab = ProfileTab::Logs;
+        }
+        self.notify_repaint();
+    }
+
     pub async fn create_and_start(self: &Arc<Self>, config: ProfileCreateConfig) {
+        self.begin_create(&config);
         let profile_name = config.name.clone();
+        let created_name = profile_name.clone();
         self.run_profile_action(&profile_name, move |store, prof| async move {
             store.append_log_line(&format!("$ {}", config.command_preview("colima")), &prof);
             let mut stream = store.service.create_and_start(&config);
@@ -441,6 +477,9 @@ impl ProfileStore {
             Ok(())
         })
         .await;
+        // Finished, failed or cancelled: from here on only `colima list` decides whether it exists.
+        self.state().creating_profiles.retain(|p| p.name != created_name);
+        self.refresh(true).await;
     }
 
     pub async fn stop(self: &Arc<Self>, profile: &str) {

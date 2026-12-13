@@ -160,6 +160,13 @@ fn render_all_scenes() {
         failures.extend(render(&format!("overview-narrow-{suffix}"), egui::vec2(1280.0, 720.0), |ui| {
             app.render_root_ui(ui)
         }));
+        // Right after "Create & Start": the new profile is selected on its Logs tab.
+        app.profile_store.begin_create(&colima_ui::models::profile_create::ProfileCreateConfig {
+            name: "new-vm".to_string(),
+            ..Default::default()
+        });
+        app.profile_store.state().in_flight_profiles.insert("new-vm".to_string());
+        failures.extend(render(&format!("creating-profile-{suffix}"), WINDOW, |ui| app.render_root_ui(ui)));
 
         let (mut app, _d) = populated_app(mode);
         for (tab, name) in [

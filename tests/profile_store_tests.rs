@@ -185,3 +185,35 @@ async fn captures_errors_into_last_error_and_releases_lock() {
     store.dismiss_error();
     assert!(store.state().last_error.is_none());
 }
+
+#[tokio::test]
+async fn created_profile_is_listed_once_when_colima_reports_it() {
+    let stub = StubColimaService::new();
+    let store = ProfileStore::new(stub.clone(), MockBinaryLocator::default_live(), MockRunner::new());
+    *stub.profiles.lock().unwrap() = vec![ColimaProfile::new("new-vm", ProfileStatus::Running)];
+    let config = ProfileCreateConfig { name: "new-vm".to_string(), ..Default::default() };
+
+    store.create_and_start(config).await;
+
+    let st = store.state();
+    let listed: Vec<_> = st.profiles.iter().filter(|p| p.name == "new-vm").collect();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, ProfileStatus::Running, "colima's entry wins over the placeholder");
+    assert!(st.creating_profiles.is_empty());
+}
+
+#[tokio::test]
+async fn placeholder_disappears_when_create_ends_without_colima_listing_it() {
+    let stub = StubColimaService::new();
+    let store = ProfileStore::new(stub, MockBinaryLocator::default_live(), MockRunner::new());
+    let config = ProfileCreateConfig { name: "new-vm".to_string(), ..Default::default() };
+
+    store.begin_create(&config);
+    store.refresh(true).await;
+    assert!(store.state().profiles.iter().any(|p| p.name == "new-vm"), "kept while creating");
+
+    store.create_and_start(config).await;
+    let st = store.state();
+    assert!(!st.profiles.iter().any(|p| p.name == "new-vm"));
+    assert!(st.creating_profiles.is_empty());
+}

@@ -19,7 +19,7 @@ use crate::models::profile_create::{
 };
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
-use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
+use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
     brand_mark, caption_text, command_preview_box, destructive_button_enabled, heading_text,
     meta_chip, notice_banner, paint_focus_ring, primary_button, primary_button_enabled,
@@ -599,11 +599,8 @@ pub fn render_new_profile_sheet(
             state.attempted_submit = true;
             if can_create {
                 let pending = state.config.clone();
-                {
-                    let mut st = profile_store.state();
-                    st.sidebar_selection = Some(SidebarSelection::Overview(pending.name.clone()));
-                    st.selected_profile_tab = ProfileTab::Logs;
-                }
+                // Synchronously, so the next frame already shows the new profile selected.
+                profile_store.begin_create(&pending);
                 let store = Arc::clone(profile_store);
                 rt.spawn(async move {
                     store.create_and_start(pending).await;
