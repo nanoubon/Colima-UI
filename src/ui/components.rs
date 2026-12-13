@@ -10,7 +10,7 @@ use egui::{
     Ui, Vec2,
 };
 
-use crate::core::theme::{ColimaMetrics, ColimaPalette};
+use crate::core::theme::{bold_family, ColimaMetrics, ColimaPalette};
 use crate::models::container::ContainerState;
 use crate::models::profile::ProfileStatus;
 
@@ -368,6 +368,11 @@ pub fn colima_card<R>(
         .inner
 }
 
+/// Text in the heading font (Sukhumvit Set Bold).
+pub fn heading_text(text: impl Into<String>) -> RichText {
+    RichText::new(text).strong().family(bold_family())
+}
+
 pub fn section_header(
     ui: &mut Ui,
     palette: &ColimaPalette,
@@ -376,7 +381,7 @@ pub fn section_header(
 ) {
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(title)
+            heading_text(title)
                 .strong()
                 .size(13.5)
                 .color(palette.text_primary),
@@ -823,7 +828,7 @@ pub fn empty_state(
                 icon_badge(ui, badge, tint, 48.0);
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new(title)
+                    heading_text(title)
                         .size(17.0)
                         .strong()
                         .color(palette.text_primary),

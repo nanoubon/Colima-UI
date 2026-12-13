@@ -409,3 +409,25 @@ fn headless_ui_renders_all_views_and_modals_in_dark_and_light_modes() {
         let _unused: HashMap<String, String> = HashMap::new();
     }
 }
+
+#[test]
+fn sukhumvit_is_primary_proportional_font_when_installed() {
+    let fonts = colima_ui::core::theme::font_definitions();
+    let proportional = &fonts.families[&egui::FontFamily::Proportional];
+    if std::path::Path::new("/System/Library/Fonts/Supplemental/SukhumvitSet.ttc").exists() {
+        assert_eq!(proportional[0], "sukhumvit");
+        assert_eq!(fonts.font_data["sukhumvit"].index, 2);
+        assert_eq!(fonts.families[&colima_ui::core::theme::bold_family()][0], "sukhumvit-bold");
+        assert_eq!(fonts.font_data["sukhumvit-bold"].index, 5);
+        // Renders Thai text without panicking.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        run_frame(&ctx, egui::vec2(400.0, 200.0), |ui| {
+            ui.label("โปรไฟล์ Colima กำลังทำงาน");
+            ui.label(colima_ui::ui::components::heading_text("โปรไฟล์ Colima"));
+        });
+    } else {
+        assert!(!proportional.iter().any(|f| f == "sukhumvit"));
+        assert!(fonts.families.contains_key(&colima_ui::core::theme::bold_family()));
+    }
+}

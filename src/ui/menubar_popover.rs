@@ -9,6 +9,7 @@ use crate::models::container::Container;
 use crate::models::profile::ColimaProfile;
 use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, SidebarSelection};
+use crate::ui::components::heading_text;
 use crate::ui::components::{
     brand_mark, colima_card, destructive_button_enabled, empty_state, icon_button, meta_chip,
     notice_banner, primary_button, primary_button_enabled, profile_status_badge, secondary_button,
@@ -82,7 +83,7 @@ pub fn render_menubar_popover(
                         brand_mark(ui, palette, 32.0);
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Colima UI").strong().size(14.5));
+                                ui.label(heading_text("Colima UI").size(14.5));
                                 if running_count > 0 {
                                     meta_chip(
                                         ui,

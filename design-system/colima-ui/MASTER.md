@@ -41,7 +41,7 @@
 ### Typography
 
 - **Heading Font:** JetBrains Mono
-- **Body Font:** IBM Plex Sans
+- **Body Font:** Sukhumvit Set (macOS system font, Text weight; also the Thai fallback for monospace). The app uses this, not the Google Fonts below.
 - **Mood:** code, developer, technical, precise, functional, hacker
 - **Google Fonts:** [JetBrains Mono + IBM Plex Sans](https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap)
 

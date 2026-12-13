@@ -9,6 +9,7 @@ use crate::core::theme::{ColimaMetrics, ColimaPalette};
 use crate::models::profile::{ColimaProfile, ColimaStatus};
 use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
+use crate::ui::components::heading_text;
 use crate::ui::components::{
     colima_card, command_preview_box, console_line_text, copy_button, destructive_button_enabled,
     launchpad_tile, meta_chip, notice_banner, primary_button_enabled, profile_status_badge,
@@ -88,7 +89,7 @@ pub fn render_profile_detail(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(&profile.name)
+                    heading_text(&profile.name)
                         .size(20.0)
                         .strong()
                         .color(palette.text_primary),

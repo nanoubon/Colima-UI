@@ -39,6 +39,7 @@ pub struct ColimaUiApp {
 
 impl ColimaUiApp {
     pub fn live(ctx: &egui::Context) -> Self {
+        ctx.set_fonts(crate::core::theme::font_definitions());
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

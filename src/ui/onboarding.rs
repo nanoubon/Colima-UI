@@ -5,6 +5,7 @@ use egui::{Align, Layout, RichText, TextEdit, Ui};
 use crate::core::settings::AppSettings;
 use crate::core::theme::ColimaPalette;
 use crate::stores::profile_store::ProfileStore;
+use crate::ui::components::heading_text;
 use crate::ui::components::{
     brand_mark, colima_card, command_preview_box, meta_chip, primary_button,
 };
@@ -32,7 +33,7 @@ pub fn render_onboarding(
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("Welcome to Colima UI")
+                        heading_text("Welcome to Colima UI")
                             .size(20.0)
                             .strong()
                             .color(palette.text_primary),
@@ -115,7 +116,7 @@ fn step_header(ui: &mut Ui, palette: &ColimaPalette, number: &str, title: &str) 
     ui.horizontal(|ui| {
         meta_chip(ui, palette, number, true, Some(palette.accent));
         ui.label(
-            RichText::new(title)
+            heading_text(title)
                 .strong()
                 .size(13.5)
                 .color(palette.text_primary),

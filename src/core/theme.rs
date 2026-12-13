@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
 
 use crate::core::settings::AppearanceMode;
@@ -263,6 +265,47 @@ impl ColimaMetrics {
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 20.0;
+}
+
+const SUKHUMVIT_PATH: &str = "/System/Library/Fonts/Supplemental/SukhumvitSet.ttc";
+// Faces in the .ttc: 0 Thin, 1 Light, 2 Text (regular), 3 Medium, 4 SemiBold, 5 Bold.
+const SUKHUMVIT_TEXT_FACE: u32 = 2;
+const SUKHUMVIT_BOLD_FACE: u32 = 5;
+const BOLD_FAMILY: &str = "bold";
+
+/// Font family for headings: Sukhumvit Set Bold, or the default proportional fonts if it is missing.
+pub fn bold_family() -> egui::FontFamily {
+    egui::FontFamily::Name(BOLD_FAMILY.into())
+}
+
+/// Sukhumvit Set as the primary UI font (and Thai fallback for monospace), Bold for `bold_family()`.
+/// Loaded from macOS at runtime (Apple's font is not ours to bundle); keeps egui defaults if missing.
+pub fn font_definitions() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let default_proportional = fonts.families[&egui::FontFamily::Proportional].clone();
+    // The bold family must always exist: egui panics when text uses an unregistered family.
+    fonts.families.insert(bold_family(), default_proportional);
+
+    let Ok(bytes) = std::fs::read(SUKHUMVIT_PATH) else {
+        tracing::warn!("Sukhumvit Set not found at {SUKHUMVIT_PATH}; using default fonts");
+        return fonts;
+    };
+    let blob: egui::epaint::text::Blob = Arc::new(bytes);
+    for (name, face, family) in [
+        ("sukhumvit", SUKHUMVIT_TEXT_FACE, egui::FontFamily::Proportional),
+        ("sukhumvit-bold", SUKHUMVIT_BOLD_FACE, bold_family()),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), Arc::new(egui::FontData::from_blob(blob.clone(), face)));
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.insert(0, name.into());
+        }
+    }
+    if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+        list.push("sukhumvit".into());
+    }
+    fonts
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: AppearanceMode) -> ColimaPalette {

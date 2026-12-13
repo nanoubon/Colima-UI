@@ -20,6 +20,7 @@ use crate::models::profile_create::{
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
+use crate::ui::components::heading_text;
 use crate::ui::components::{
     brand_mark, colima_card, command_preview_box, destructive_button_enabled, meta_chip,
     notice_banner, primary_button, primary_button_enabled, secondary_button, segmented_control,
@@ -497,7 +498,7 @@ pub fn render_new_profile_sheet(
 
         ui.add_space(10.0);
         colima_card(ui, palette, 12, None, |ui| {
-            ui.label(RichText::new("Profile Identity").strong());
+            ui.label(heading_text("Profile Identity"));
             ui.add_space(6.0);
             Grid::new("new_profile_identity_grid")
                 .num_columns(2)
@@ -546,7 +547,7 @@ pub fn render_new_profile_sheet(
         ui.add_space(10.0);
         colima_card(ui, palette, 12, None, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Compute Allocation").strong());
+                ui.label(heading_text("Compute Allocation"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     meta_chip(
                         ui,
@@ -585,7 +586,7 @@ pub fn render_new_profile_sheet(
 
         ui.add_space(10.0);
         colima_card(ui, palette, 12, None, |ui| {
-            ui.label(RichText::new("Features").strong());
+            ui.label(heading_text("Features"));
             ui.add_space(6.0);
             ui.checkbox(&mut state.config.kubernetes, "Enable Kubernetes (--kubernetes)");
             ui.checkbox(
@@ -669,7 +670,7 @@ pub fn render_run_container_sheet(
         }
 
         colima_card(ui, palette, 12, None, |ui| {
-            ui.label(RichText::new("Container").strong());
+            ui.label(heading_text("Container"));
             ui.add_space(6.0);
             Grid::new("run_container_basic_grid")
                 .num_columns(2)
@@ -698,7 +699,7 @@ pub fn render_run_container_sheet(
         ui.add_space(8.0);
         colima_card(ui, palette, 12, None, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Port Mappings").strong());
+                ui.label(heading_text("Port Mappings"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if secondary_button(ui, palette, "+ Add port").clicked() {
                         state.config.port_mappings.push(PortMappingEntry::default());
@@ -734,7 +735,7 @@ pub fn render_run_container_sheet(
         ui.add_space(8.0);
         colima_card(ui, palette, 12, None, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Environment Variables").strong());
+                ui.label(heading_text("Environment Variables"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if secondary_button(ui, palette, "+ Add variable").clicked() {
                         state.config.env_vars.push(EnvVarEntry::default());
@@ -770,7 +771,7 @@ pub fn render_run_container_sheet(
         ui.add_space(8.0);
         colima_card(ui, palette, 12, None, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Volume Mounts").strong());
+                ui.label(heading_text("Volume Mounts"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if secondary_button(ui, palette, "+ Add mount").clicked() {
                         state.config.volume_mounts.push(VolumeMountEntry::default());
@@ -813,7 +814,7 @@ pub fn render_run_container_sheet(
 
         ui.add_space(8.0);
         colima_card(ui, palette, 12, None, |ui| {
-            ui.label(RichText::new("Execution Options").strong());
+            ui.label(heading_text("Execution Options"));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("Restart policy:");
@@ -906,7 +907,7 @@ pub fn render_tag_image_sheet(
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Source").strong());
+                ui.label(heading_text("Source"));
                 ui.add(
                     egui::Label::new(
                         RichText::new(format!(
@@ -1022,7 +1023,7 @@ pub fn render_image_inspect_sheet(
     ui.separator();
 
     ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
-        ui.label(RichText::new("Inspect Metadata").strong());
+        ui.label(heading_text("Inspect Metadata"));
         ui.add_space(6.0);
         if let Some(info) = inspect_info {
             colima_card(ui, palette, 12, None, |ui| {
@@ -1076,7 +1077,7 @@ pub fn render_image_inspect_sheet(
 
             if !info.env.is_empty() {
                 ui.add_space(10.0);
-                ui.label(RichText::new("Environment").strong());
+                ui.label(heading_text("Environment"));
                 colima_card(ui, palette, 10, None, |ui| {
                     for (idx, entry) in info.env.iter().enumerate() {
                         let (k, v) = entry.split_once('=').unwrap_or((entry.as_str(), ""));
@@ -1142,7 +1143,7 @@ pub fn render_image_inspect_sheet(
         }
 
         ui.add_space(12.0);
-        ui.label(RichText::new(format!("Layer History ({})", history.len())).strong());
+        ui.label(heading_text(format!("Layer History ({})", history.len())));
         ui.add_space(6.0);
         if history.is_empty() {
             colima_card(ui, palette, 12, None, |ui| {
@@ -1268,7 +1269,7 @@ pub fn render_settings_sheet(
         brand_mark(ui, palette, 38.0);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Colima UI").strong().size(15.0));
+                ui.label(heading_text("Colima UI").size(15.0));
                 meta_chip(ui, palette, "v0.1.0", true, Some(palette.accent));
             });
             ui.label(
@@ -1297,7 +1298,7 @@ pub fn render_settings_sheet(
     };
 
     colima_card(ui, palette, 12, None, |ui| {
-        ui.label(RichText::new("Appearance").strong());
+        ui.label(heading_text("Appearance"));
         ui.add_space(6.0);
         if segmented_control(ui, palette, &AppearanceMode::ALL, &mut mode, |m| m.label()) {
             settings
@@ -1309,7 +1310,7 @@ pub fn render_settings_sheet(
 
     ui.add_space(8.0);
     colima_card(ui, palette, 12, None, |ui| {
-        ui.label(RichText::new("Startup").strong());
+        ui.label(heading_text("Startup"));
         ui.add_space(6.0);
         if ui
             .checkbox(&mut launch_at_login, "Launch Colima UI at login")
@@ -1332,7 +1333,7 @@ pub fn render_settings_sheet(
 
     ui.add_space(8.0);
     colima_card(ui, palette, 12, None, |ui| {
-        ui.label(RichText::new("CLI Binaries").strong());
+        ui.label(heading_text("CLI Binaries"));
         ui.add_space(6.0);
         ui.label("colima path override");
         if ui
