@@ -14,7 +14,11 @@ fi
 OUTPUT_DIR="${REPO_ROOT}/build/release"
 APP_NAME="ColimaUI.app"
 BIN_NAME="colima-ui"
-VERSION="0.1.0"
+VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' "${REPO_ROOT}/Cargo.toml")"
+if [[ -z "$VERSION" ]]; then
+    echo "Error: Could not read package version from Cargo.toml" >&2
+    exit 1
+fi
 
 UNSIGNED=false
 SIGN_IDENTITY="${DEVELOPER_ID_APP:-}"
@@ -83,7 +87,8 @@ APP_DIR="${OUTPUT_DIR}/${APP_NAME}"
 DMG_NAME="ColimaUI-${VERSION}.dmg"
 DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}"
 
-rm -rf "$APP_DIR" "$STAGING_DIR" "$ICONSET_DIR" "$DMG_PATH"
+rm -rf "$APP_DIR" "$STAGING_DIR" "$ICONSET_DIR"
+rm -f "${OUTPUT_DIR}"/ColimaUI-*.dmg
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "$STAGING_DIR"
 
 echo "==> Building ${BIN_NAME} (Release)..."
@@ -120,7 +125,7 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>

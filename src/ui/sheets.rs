@@ -1275,7 +1275,13 @@ pub fn render_settings_sheet(
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label(heading_text("Colima UI").size(15.0));
-                meta_chip(ui, palette, "v0.1.0", true, Some(palette.accent));
+                meta_chip(
+                    ui,
+                    palette,
+                    concat!("v", env!("CARGO_PKG_VERSION")),
+                    true,
+                    Some(palette.accent),
+                );
             });
             ui.label(
                 RichText::new("Native macOS container & VM manager (Rust)")
