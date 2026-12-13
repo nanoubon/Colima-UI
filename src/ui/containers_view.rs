@@ -2,21 +2,22 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, RichText, ScrollArea,
+    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Popup, RichText, ScrollArea,
     Sense, Stroke, TextEdit, Ui, Vec2,
 };
 
 use crate::core::format::format_bytes_binary;
-use crate::core::theme::ColimaPalette;
+use crate::core::theme::{ColimaMetrics, ColimaPalette, Weight};
 use crate::models::container::Container;
 use crate::models::profile::ColimaProfile;
 use crate::stores::container_store::{ContainerFilter, ContainerGroup, ContainerStore};
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
-    colima_card, console_line_text, container_state_badge, copy_button, destructive_button_enabled,
-    empty_state, icon_button, meta_chip, notice_banner, primary_button, primary_button_enabled,
-    secondary_button, secondary_button_enabled, section_header, segmented_control,
-    sparkline_chart_card, stat_card, terminal_header, NoticeKind, UiIcon,
+    caption_text, colima_card, console_line_text, container_state_badge, copy_button,
+    destructive_button_enabled, empty_state, heading_text, icon_button, meta_chip, notice_banner,
+    primary_button, primary_button_enabled, secondary_button, secondary_button_enabled,
+    section_header, segmented_control, sparkline_chart_card, stat_card, terminal_header,
+    NoticeKind, UiIcon, BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{ActiveModal, DestructiveActionKind, DestructiveConfirmation};
 
@@ -165,150 +166,220 @@ pub fn render_containers_view(
         .map(|c| stats_by_id.get(&c.id).map(|s| s.mem_usage_bytes).unwrap_or(0))
         .sum();
 
-    // Workspace Header
-    Frame::new()
-        .fill(palette.surface)
-        .corner_radius(CornerRadius {
-            nw: 11,
-            ne: 11,
-            sw: 0,
-            se: 0,
-        })
-        .inner_margin(Margin::symmetric(20, 14))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Containers")
-                        .size(20.0)
-                        .strong()
-                        .color(palette.text_primary),
-                );
-                meta_chip(ui, palette, &profile.name, true, Some(palette.accent));
+    // Page layout follows the Overview page (design-system/colima-ui/pages/overview-mockup.png).
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let page_margin = Margin { left: 34, right: 32, top: 33, bottom: 0 };
+    Frame::new().inner_margin(page_margin).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+        ui.horizontal(|ui| {
+            ui.set_min_height(BUTTON_HEIGHT);
+            ui.spacing_mut().item_spacing.x = 13.0;
+            ui.label(heading_text("Containers").size(28.0).color(palette.text_primary));
+            meta_chip(ui, palette, &profile.name, true, None);
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if secondary_button(ui, palette, "Refresh").clicked() {
-                        let store = Arc::clone(container_store);
-                        rt.spawn(async move {
-                            store.refresh(false).await;
-                            store.refresh_stats().await;
-                        });
-                    }
-                    if secondary_button(ui, palette, "Prune").clicked() {
-                        *active_modal = Some(ActiveModal::ConfirmDestructive(
-                            DestructiveConfirmation::standard(
-                                "Prune stopped containers?",
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if secondary_button(ui, palette, "Refresh").clicked() {
+                    let store = Arc::clone(container_store);
+                    rt.spawn(async move {
+                        store.refresh(false).await;
+                        store.refresh_stats().await;
+                    });
+                }
+                if secondary_button(ui, palette, "Prune").clicked() {
+                    *active_modal = Some(ActiveModal::ConfirmDestructive(
+                        DestructiveConfirmation::standard(
+                            "Prune stopped containers?",
+                            format!(
+                                "This removes all stopped containers on profile '{}'. Running containers and volumes are untouched.",
+                                profile.name
+                            ),
+                            "Prune",
+                            DestructiveActionKind::PruneContainers,
+                        ),
+                    ));
+                }
+                if !selected_ids.is_empty() {
+                    let count = selected_ids.len();
+                    if destructive_button_enabled(
+                        ui,
+                        palette,
+                        &format!("Remove ({count})"),
+                        true,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        let confirmation = if count > 5 {
+                            DestructiveConfirmation::strong(
+                                format!("Remove {count} selected containers?"),
                                 format!(
-                                    "This removes all stopped containers on profile '{}'. Running containers and volumes are untouched.",
+                                    "Removing more than 5 containers requires typing the profile name '{}'. Running containers will be force-removed.",
                                     profile.name
                                 ),
-                                "Prune",
-                                DestructiveActionKind::PruneContainers,
-                            ),
-                        ));
+                                profile.name.clone(),
+                                format!("Remove {count}"),
+                                DestructiveActionKind::BulkRemoveSelectedContainers,
+                            )
+                        } else {
+                            DestructiveConfirmation::standard(
+                                format!("Remove {count} selected container(s)?"),
+                                "Selected containers will be permanently removed (running containers will be force-removed).",
+                                format!("Remove {count}"),
+                                DestructiveActionKind::BulkRemoveSelectedContainers,
+                            )
+                        };
+                        *active_modal = Some(ActiveModal::ConfirmDestructive(confirmation));
                     }
-                    if !selected_ids.is_empty() {
-                        let count = selected_ids.len();
-                        if destructive_button_enabled(
-                            ui,
-                            palette,
-                            &format!("Remove ({count})"),
-                            true,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            let confirmation = if count > 5 {
-                                DestructiveConfirmation::strong(
-                                    format!("Remove {count} selected containers?"),
-                                    format!(
-                                        "Removing more than 5 containers requires typing the profile name '{}'. Running containers will be force-removed.",
-                                        profile.name
-                                    ),
-                                    profile.name.clone(),
-                                    format!("Remove {count}"),
-                                    DestructiveActionKind::BulkRemoveSelectedContainers,
-                                )
-                            } else {
-                                DestructiveConfirmation::standard(
-                                    format!("Remove {count} selected container(s)?"),
-                                    "Selected containers will be permanently removed (running containers will be force-removed).",
-                                    format!("Remove {count}"),
-                                    DestructiveActionKind::BulkRemoveSelectedContainers,
-                                )
-                            };
-                            *active_modal = Some(ActiveModal::ConfirmDestructive(confirmation));
-                        }
-                        let has_running_selected = containers.iter().any(|c| {
-                            selected_ids.contains(&c.id) && (c.is_running() || c.is_paused())
-                        });
-                        if secondary_button_enabled(
-                            ui,
-                            palette,
-                            &format!("Stop ({count})"),
-                            has_running_selected,
-                        )
-                        .clicked()
-                        {
-                            let store = Arc::clone(container_store);
-                            rt.spawn(async move { store.stop_selected().await });
-                        }
+                    let has_running_selected = containers.iter().any(|c| {
+                        selected_ids.contains(&c.id) && (c.is_running() || c.is_paused())
+                    });
+                    if secondary_button_enabled(
+                        ui,
+                        palette,
+                        &format!("Stop ({count})"),
+                        has_running_selected,
+                    )
+                    .clicked()
+                    {
+                        let store = Arc::clone(container_store);
+                        rt.spawn(async move { store.stop_selected().await });
                     }
-                });
+                }
             });
+        });
 
-            if !containers.is_empty() {
-                ui.add_space(8.0);
-                let running_n = running_containers.len();
-                let inactive_n = containers.len().saturating_sub(running_n);
-                let stacks_n = groups.iter().filter(|g| g.is_compose_project).count();
-                ui.horizontal_wrapped(|ui| {
+        if !containers.is_empty() {
+            ui.add_space(14.0);
+            let running_n = running_containers.len();
+            let inactive_n = containers.len().saturating_sub(running_n);
+            let stacks_n = groups.iter().filter(|g| g.is_compose_project).count();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+                meta_chip(
+                    ui,
+                    palette,
+                    &format!("Running: {running_n}"),
+                    true,
+                    Some(palette.running_dot),
+                );
+                meta_chip(ui, palette, &format!("Stopped: {inactive_n}"), true, None);
+                if stacks_n > 0 {
                     meta_chip(
                         ui,
                         palette,
-                        &format!("Running: {running_n}"),
+                        &format!("Stacks: {stacks_n}"),
                         true,
-                        Some(palette.running_dot),
+                        Some(palette.accent),
                     );
-                    meta_chip(ui, palette, &format!("Stopped: {inactive_n}"), true, None);
-                    if stacks_n > 0 {
+                }
+                if running_n > 0 {
+                    meta_chip(
+                        ui,
+                        palette,
+                        &format!("CPU: {total_cpu:.1}%"),
+                        true,
+                        Some(palette.accent_cyan),
+                    );
+                    if total_mem > 0 {
                         meta_chip(
                             ui,
                             palette,
-                            &format!("Stacks: {stacks_n}"),
+                            &format!("Mem: {}", format_bytes_binary(total_mem)),
                             true,
-                            Some(palette.accent),
+                            Some(palette.memory_tint),
                         );
                     }
-                    if running_n > 0 {
-                        meta_chip(
-                            ui,
-                            palette,
-                            &format!("CPU: {total_cpu:.1}%"),
-                            true,
-                            Some(palette.accent_cyan),
-                        );
-                        if total_mem > 0 {
-                            meta_chip(
-                                ui,
-                                palette,
-                                &format!("Mem: {}", format_bytes_binary(total_mem)),
-                                true,
-                                Some(palette.memory_tint),
-                            );
+                }
+            });
+        }
+
+        // Filter toolbar
+        ui.add_space(26.0);
+        ui.horizontal(|ui| {
+            ui.set_min_height(BUTTON_HEIGHT);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !filtered_containers.is_empty() {
+                    let visible_ids: HashSet<String> =
+                        filtered_containers.iter().map(|c| c.id.clone()).collect();
+                    let all_selected = visible_ids.is_subset(&selected_ids);
+                    let label = if all_selected {
+                        "Deselect all"
+                    } else {
+                        "Select all"
+                    };
+                    if secondary_button(ui, palette, label).clicked() {
+                        let mut st = container_store.state();
+                        if all_selected {
+                            st.selected_ids.retain(|id| !visible_ids.contains(id));
+                        } else {
+                            st.selected_ids.extend(visible_ids);
                         }
                     }
-                });
-            }
+                }
+
+                let rem_w = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(rem_w, BUTTON_HEIGHT),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let mut filter_mut = filter;
+                        if segmented_control(
+                            ui,
+                            palette,
+                            &ContainerFilter::ALL,
+                            &mut filter_mut,
+                            |f| f.label(),
+                        ) {
+                            container_store.state().filter = filter_mut;
+                        }
+
+                        let mut search_mut = search_text.clone();
+                        let search_w = if is_compact { 180.0 } else { 240.0 };
+                        if ui
+                            .add(
+                                TextEdit::singleline(&mut search_mut)
+                                    .hint_text("Filter containers…")
+                                    .margin(Margin::symmetric(12, 9))
+                                    .desired_width(search_w),
+                            )
+                            .changed()
+                        {
+                            container_store.state().search_text = search_mut;
+                        }
+                    },
+                );
+            });
         });
 
-    ui.separator();
+        if let Some(err) = last_error {
+            ui.add_space(14.0);
+            if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
+                container_store.dismiss_error();
+            }
+        }
+
+        if ui_state.show_prune_notice
+            && let Some(notice) = last_prune_notice
+        {
+            ui.add_space(14.0);
+            if notice_banner(ui, palette, NoticeKind::Success, &notice, false) {
+                ui_state.show_prune_notice = false;
+            }
+        }
+        ui.add_space(26.0);
+    });
 
     // Split workspace: right inspector + main list
     if let Some(inspected) = inspected_container {
         Panel::right("container_inspector_panel")
+            .frame(Frame::new().inner_margin(Margin { left: 18, right: 32, top: 0, bottom: 32 }))
+            .show_separator_line(false)
             .resizable(true)
-            .default_size(380.0)
-            .size_range(320.0..=520.0)
+            .default_size(400.0)
+            .size_range(340.0..=560.0)
             .show(ui, |ui| {
                 render_container_inspector(
                     ui,
@@ -321,86 +392,6 @@ pub fn render_containers_view(
             });
     } else {
         ui_state.last_stream_key = None;
-    }
-
-    // Filter Toolbar
-    Frame::new()
-        .fill(palette.surface.gamma_multiply(0.85))
-        .inner_margin(Margin::symmetric(16, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !filtered_containers.is_empty() {
-                        let visible_ids: HashSet<String> =
-                            filtered_containers.iter().map(|c| c.id.clone()).collect();
-                        let all_selected = visible_ids.is_subset(&selected_ids);
-                        let label = if all_selected {
-                            "Deselect all"
-                        } else {
-                            "Select all"
-                        };
-                        if secondary_button(ui, palette, label).clicked() {
-                            let mut st = container_store.state();
-                            if all_selected {
-                                st.selected_ids.retain(|id| !visible_ids.contains(id));
-                            } else {
-                                st.selected_ids.extend(visible_ids);
-                            }
-                        }
-                    }
-
-                    let rem_w = ui.available_width().max(80.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(rem_w, ui.available_height()),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            let mut search_mut = search_text.clone();
-                            let search_w = if is_compact { 150.0 } else { 210.0 };
-                            if ui
-                                .add(
-                                    TextEdit::singleline(&mut search_mut)
-                                        .hint_text("Filter containers…")
-                                        .desired_width(search_w),
-                                )
-                                .changed()
-                            {
-                                container_store.state().search_text = search_mut;
-                            }
-
-                            let mut filter_mut = filter;
-                            if segmented_control(
-                                ui,
-                                palette,
-                                &ContainerFilter::ALL,
-                                &mut filter_mut,
-                                |f| f.label(),
-                            ) {
-                                container_store.state().filter = filter_mut;
-                            }
-                        },
-                    );
-                });
-            });
-        });
-
-    ui.separator();
-
-    if let Some(err) = last_error {
-        Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
-            if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
-                container_store.dismiss_error();
-            }
-        });
-    }
-
-    if ui_state.show_prune_notice
-        && let Some(notice) = last_prune_notice
-    {
-        Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
-            if notice_banner(ui, palette, NoticeKind::Success, &notice, false) {
-                ui_state.show_prune_notice = false;
-            }
-        });
     }
 
     if containers.is_empty() {
@@ -447,26 +438,33 @@ pub fn render_containers_view(
     }
 
     ScrollArea::vertical().show(ui, |ui| {
-        Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
-            for group in &groups {
-                render_container_group_card(
-                    ui,
-                    palette,
-                    profile,
-                    group,
-                    is_compact,
-                    &selected_ids,
-                    &in_flight_ids,
-                    &stats_by_id,
-                    inspected_id.as_deref(),
-                    container_store,
-                    ui_state,
-                    active_modal,
-                    rt,
-                );
-                ui.add_space(12.0);
-            }
-        });
+        let right = if is_compact { 0 } else { 32 };
+        Frame::new()
+            .inner_margin(Margin { left: 34, right, top: 0, bottom: 32 })
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+                for (idx, group) in groups.iter().enumerate() {
+                    if idx > 0 {
+                        ui.add_space(18.0);
+                    }
+                    render_container_group_card(
+                        ui,
+                        palette,
+                        profile,
+                        group,
+                        is_compact,
+                        &selected_ids,
+                        &in_flight_ids,
+                        &stats_by_id,
+                        inspected_id.as_deref(),
+                        container_store,
+                        ui_state,
+                        active_modal,
+                        rt,
+                    );
+                }
+            });
     });
 }
 
@@ -498,155 +496,139 @@ fn render_container_group_card(
         .iter()
         .any(|c| c.is_running() || c.is_paused());
 
-    colima_card(
-        ui,
-        palette,
-        0,
-        if group.is_compose_project {
-            Some(palette.accent)
-        } else {
-            None
-        },
-        |ui| {
-            Frame::new()
-                .fill(if group.is_compose_project {
-                    palette.accent.gamma_multiply(0.06)
-                } else {
-                    palette.surface_inset.gamma_multiply(0.7)
-                })
-                .inner_margin(Margin::symmetric(12, 9))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if destructive_button_enabled(
-                                ui,
-                                palette,
-                                "Remove all",
-                                false,
-                                !any_in_flight,
-                            )
-                            .clicked()
-                            {
-                                let count = group.containers.len();
-                                let confirmation = if count > 5 {
-                                    DestructiveConfirmation::strong(
-                                        format!("Remove {count} containers in {}?", group.title),
-                                        format!(
-                                            "All {count} containers in '{}' will be removed (running containers will be force-removed). Type the profile name to confirm.",
-                                            group.title
-                                        ),
-                                        profile.name.clone(),
-                                        format!("Remove {count}"),
-                                        DestructiveActionKind::RemoveContainerGroup(group.clone()),
-                                    )
-                                } else {
-                                    DestructiveConfirmation::standard(
-                                        format!("Remove {count} container(s) in {}?", group.title),
-                                        format!(
-                                            "All containers in '{}' will be permanently removed (running containers will be force-removed).",
-                                            group.title
-                                        ),
-                                        "Remove all",
-                                        DestructiveActionKind::RemoveContainerGroup(group.clone()),
-                                    )
-                                };
-                                *active_modal = Some(ActiveModal::ConfirmDestructive(confirmation));
-                            }
-
-                            if secondary_button_enabled(
-                                ui,
-                                palette,
-                                "Stop all",
-                                !any_in_flight && can_stop_any,
-                            )
-                            .clicked()
-                            {
-                                let store = Arc::clone(container_store);
-                                let grp = group.clone();
-                                rt.spawn(async move { store.stop_group(&grp).await });
-                            }
-
-                            if secondary_button_enabled(
-                                ui,
-                                palette,
-                                "Start all",
-                                !any_in_flight && can_start_any,
-                            )
-                            .clicked()
-                            {
-                                let store = Arc::clone(container_store);
-                                let grp = group.clone();
-                                rt.spawn(async move { store.start_group(&grp).await });
-                            }
-
-                            let rem_w = ui.available_width().max(80.0);
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(rem_w, ui.available_height()),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    let (icon, tip) = if is_collapsed {
-                                        (UiIcon::ChevronRight, "Expand group")
-                                    } else {
-                                        (UiIcon::ChevronDown, "Collapse group")
-                                    };
-                                    if icon_button(ui, palette, icon, tip, true, None).clicked() {
-                                        if is_collapsed {
-                                            ui_state.collapsed_group_ids.remove(&group.id);
-                                        } else {
-                                            ui_state.collapsed_group_ids.insert(group.id.clone());
-                                        }
-                                    }
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&group.title)
-                                                .strong()
-                                                .size(13.5)
-                                                .color(palette.text_primary),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&group.title);
-                                    meta_chip(
-                                        ui,
-                                        palette,
-                                        &format!("{running_count}/{} running", group.containers.len()),
-                                        true,
-                                        if running_count > 0 {
-                                            Some(palette.running_dot)
-                                        } else {
-                                            None
-                                        },
-                                    );
-                                },
-                            );
-                        });
-                    });
-                });
-
-            if !is_collapsed {
-                ui.separator();
-                for (idx, container) in group.containers.iter().enumerate() {
-                    render_container_row(
-                        ui,
-                        palette,
-                        container,
-                        is_compact,
-                        selected_ids.contains(&container.id),
-                        in_flight_ids.contains(&container.id),
-                        stats_by_id.get(&container.id),
-                        inspected_id == Some(container.id.as_str()),
-                        container_store,
-                        ui_state,
-                        active_modal,
-                        rt,
-                    );
-                    if idx + 1 < group.containers.len() {
-                        ui.separator();
-                    }
+    colima_card(ui, palette, 24, None, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.set_min_height(BUTTON_HEIGHT);
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if destructive_button_enabled(
+                    ui,
+                    palette,
+                    "Remove all",
+                    false,
+                    !any_in_flight,
+                )
+                .clicked()
+                {
+                    let count = group.containers.len();
+                    let confirmation = if count > 5 {
+                        DestructiveConfirmation::strong(
+                            format!("Remove {count} containers in {}?", group.title),
+                            format!(
+                                "All {count} containers in '{}' will be removed (running containers will be force-removed). Type the profile name to confirm.",
+                                group.title
+                            ),
+                            profile.name.clone(),
+                            format!("Remove {count}"),
+                            DestructiveActionKind::RemoveContainerGroup(group.clone()),
+                        )
+                    } else {
+                        DestructiveConfirmation::standard(
+                            format!("Remove {count} container(s) in {}?", group.title),
+                            format!(
+                                "All containers in '{}' will be permanently removed (running containers will be force-removed).",
+                                group.title
+                            ),
+                            "Remove all",
+                            DestructiveActionKind::RemoveContainerGroup(group.clone()),
+                        )
+                    };
+                    *active_modal = Some(ActiveModal::ConfirmDestructive(confirmation));
                 }
+
+                if secondary_button_enabled(
+                    ui,
+                    palette,
+                    "Stop all",
+                    !any_in_flight && can_stop_any,
+                )
+                .clicked()
+                {
+                    let store = Arc::clone(container_store);
+                    let grp = group.clone();
+                    rt.spawn(async move { store.stop_group(&grp).await });
+                }
+
+                if secondary_button_enabled(
+                    ui,
+                    palette,
+                    "Start all",
+                    !any_in_flight && can_start_any,
+                )
+                .clicked()
+                {
+                    let store = Arc::clone(container_store);
+                    let grp = group.clone();
+                    rt.spawn(async move { store.start_group(&grp).await });
+                }
+
+                let rem_w = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(rem_w, ui.available_height()),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        let (icon, tip) = if is_collapsed {
+                            (UiIcon::ChevronRight, "Expand group")
+                        } else {
+                            (UiIcon::ChevronDown, "Collapse group")
+                        };
+                        if icon_button(ui, palette, icon, tip, true, None).clicked() {
+                            if is_collapsed {
+                                ui_state.collapsed_group_ids.remove(&group.id);
+                            } else {
+                                ui_state.collapsed_group_ids.insert(group.id.clone());
+                            }
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&group.title)
+                                    .size(18.0)
+                                    .family(Weight::SemiBold.family())
+                                    .color(palette.text_primary),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&group.title);
+                        meta_chip(
+                            ui,
+                            palette,
+                            &format!("{running_count}/{} running", group.containers.len()),
+                            true,
+                            if running_count > 0 {
+                                Some(palette.running_dot)
+                            } else {
+                                None
+                            },
+                        );
+                    },
+                );
+            });
+        });
+
+        if !is_collapsed {
+            ui.add_space(16.0);
+            for (idx, container) in group.containers.iter().enumerate() {
+                if idx > 0 {
+                    ui.add_space(10.0);
+                }
+                render_container_row(
+                    ui,
+                    palette,
+                    container,
+                    is_compact,
+                    selected_ids.contains(&container.id),
+                    in_flight_ids.contains(&container.id),
+                    stats_by_id.get(&container.id),
+                    inspected_id == Some(container.id.as_str()),
+                    container_store,
+                    ui_state,
+                    active_modal,
+                    rt,
+                );
             }
-        },
-    );
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -666,19 +648,25 @@ fn render_container_row(
 ) {
     let row_hover_id = ui.make_persistent_id(("container_row_hover", &container.id));
     let was_hovered = ui.ctx().data(|d| d.get_temp::<bool>(row_hover_id).unwrap_or(false));
-    let row_fill = if is_inspected {
-        palette.sidebar_selected_fill
-    } else if was_hovered {
-        palette.surface_hover.gamma_multiply(0.45)
+    let row_fill = if is_inspected || was_hovered {
+        palette.surface_hover
     } else {
-        Color32::TRANSPARENT
+        palette.surface_inset
+    };
+    let row_stroke = if is_inspected {
+        Stroke::new(1.0, palette.accent_text)
+    } else {
+        Stroke::NONE
     };
 
     let frame_resp = Frame::new()
         .fill(row_fill)
-        .inner_margin(Margin::symmetric(12, 8))
+        .stroke(row_stroke)
+        .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+        .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            let right_w = if is_compact { 165.0 } else { 275.0 };
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let right_w = if is_compact { 190.0 } else { 390.0 };
             let left_w = (ui.available_width() - right_w).max(140.0);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
@@ -686,7 +674,12 @@ fn render_container_row(
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         let mut checked = is_selected;
-                        if ui.checkbox(&mut checked, "").changed() {
+                        let select_label = format!("Select {}", container.display_name());
+                        let check = ui.checkbox(&mut checked, "").on_hover_text(&select_label);
+                        check.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, &select_label)
+                        });
+                        if check.changed() {
                             let mut st = container_store.state();
                             if checked {
                                 st.selected_ids.insert(container.id.clone());
@@ -702,8 +695,8 @@ fn render_container_row(
                                 .add(
                                     egui::Label::new(
                                         RichText::new(container.display_name())
-                                            .strong()
-                                            .size(13.0)
+                                            .size(14.0)
+                                            .family(Weight::SemiBold.family())
                                             .color(palette.text_primary),
                                     )
                                     .truncate()
@@ -730,11 +723,46 @@ fn render_container_row(
                                 egui::Label::new(
                                     RichText::new(sub)
                                         .monospace()
-                                        .size(11.0)
+                                        .size(12.0)
                                         .color(palette.text_secondary),
                                 )
                                 .truncate(),
                             );
+                            // Ports get their own line so they never push the row wider than its slot.
+                            if container.published_ports.iter().any(|p| p.browser_url().is_some()) {
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().button_padding = Vec2::new(9.0, 3.0);
+                                for port in container.published_ports.iter().take(2) {
+                                    if let Some(url) = port.browser_url() {
+                                        let (fill, fg, border) = if container.is_running() {
+                                            palette.chip_colors(Some(palette.accent))
+                                        } else {
+                                            (palette.surface, palette.text_muted, palette.border)
+                                        };
+                                        let btn = egui::Button::new(
+                                            RichText::new(format!("{} ↗", port.label()))
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(fg),
+                                        )
+                                        .fill(fill)
+                                        .stroke(Stroke::new(1.0, border))
+                                        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
+                                        .min_size(Vec2::new(0.0, 26.0));
+                                        let resp = ui
+                                            .add_enabled(container.is_running(), btn)
+                                            .on_hover_text(&url);
+                                        if container.is_running() && resp.hovered() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        if resp.clicked() {
+                                            let _ = open::that(&url);
+                                        }
+                                    }
+                                }
+                                });
+                            }
                         });
 
                         if !is_compact {
@@ -744,7 +772,7 @@ fn render_container_row(
                                     egui::Label::new(
                                         RichText::new(&container.image)
                                             .monospace()
-                                            .size(11.0)
+                                            .size(12.0)
                                             .color(palette.text_secondary),
                                     )
                                     .truncate(),
@@ -759,47 +787,19 @@ fn render_container_row(
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(status_text)
-                                        .size(11.5)
+                                        .size(13.0)
                                         .color(palette.text_secondary),
                                 )
                                 .truncate(),
                             );
                         }
-
-                        for port in container.published_ports.iter().take(2) {
-                            if let Some(url) = port.browser_url() {
-                                let (_, accent_fg, accent_border) =
-                                    palette.chip_colors(Some(palette.accent));
-                                let (fill, fg, border) = if container.is_running() {
-                                    (palette.accent.gamma_multiply(0.14), accent_fg, accent_border)
-                                } else {
-                                    (palette.surface_inset, palette.text_muted, palette.border)
-                                };
-                                let btn = egui::Button::new(
-                                    RichText::new(format!("{} ↗", port.label()))
-                                        .monospace()
-                                        .size(11.0)
-                                        .color(fg),
-                                )
-                                .fill(fill)
-                                .stroke(Stroke::new(1.0, border))
-                                .min_size(Vec2::new(0.0, 22.0));
-                                let resp = ui
-                                    .add_enabled(container.is_running(), btn)
-                                    .on_hover_text(&url);
-                                if container.is_running() && resp.hovered() {
-                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                }
-                                if resp.clicked() {
-                                    let _ = open::that(&url);
-                                }
-                            }
-                        }
                     },
                 );
 
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    let menu_resp = ui.menu_button("⋯", |ui| {
+                let actions_size = Vec2::new(ui.available_width(), BUTTON_HEIGHT);
+                ui.allocate_ui_with_layout(actions_size, Layout::right_to_left(Align::Center), |ui| {
+                    let more = icon_button(ui, palette, UiIcon::MoreHoriz, "More actions", true, None);
+                    Popup::menu(&more).show(|ui| {
                         if container.is_running() {
                             if ui.button("Pause").clicked() {
                                 let store = Arc::clone(container_store);
@@ -902,7 +902,6 @@ fn render_container_row(
                             ui.close();
                         }
                     });
-                    menu_resp.response.on_hover_text("More actions");
 
                     if icon_button(
                         ui,
@@ -958,13 +957,13 @@ fn render_container_row(
                         ui.label(
                             RichText::new(mem_str)
                                 .monospace()
-                                .size(11.5)
+                                .size(13.0)
                                 .color(palette.text_secondary),
                         );
                         ui.label(
                             RichText::new(cpu_str)
                                 .monospace()
-                                .size(11.5)
+                                .size(13.0)
                                 .color(palette.text_secondary),
                         );
                     }
@@ -995,65 +994,65 @@ fn render_container_inspector(
         }
     }
 
+    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
     // Header
-    Frame::new()
-        .fill(palette.surface)
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            let left_w = (ui.available_width() - 96.0).max(100.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 0.0),
-                    Layout::top_down(Align::LEFT),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(container.display_name()).strong().size(15.0),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(container.display_name());
-                            container_state_badge(ui, palette, container.state);
-                        });
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&container.image)
-                                    .monospace()
-                                    .size(11.5)
-                                    .color(palette.text_secondary),
-                            )
-                            .truncate(),
+    let left_w = (ui.available_width() - 130.0).max(100.0);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(left_w, 0.0),
+            Layout::top_down(Align::LEFT),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(container.display_name())
+                                .size(18.0)
+                                .family(Weight::SemiBold.family())
+                                .color(palette.text_primary),
                         )
-                        .on_hover_text(&container.image);
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    if icon_button(ui, palette, UiIcon::Close, "Close inspector", true, None)
-                        .clicked()
-                    {
-                        let store = Arc::clone(container_store);
-                        rt.spawn(async move { store.select_for_inspection(None).await });
-                    }
-                    let shell_resp =
-                        secondary_button_enabled(ui, palette, "Shell", container.is_running())
-                            .on_disabled_hover_text("Start the container to open a shell");
-                    if shell_resp.clicked() {
-                        container_store.open_shell(&container.id);
-                    }
+                        .truncate(),
+                    )
+                    .on_hover_text(container.display_name());
+                    container_state_badge(ui, palette, container.state);
                 });
-            });
-            ui.add_space(8.0);
-            segmented_control(
-                ui,
-                palette,
-                &ContainerInspectorTab::ALL,
-                &mut ui_state.inspector_tab,
-                |t| t.title(),
-            );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&container.image)
+                            .monospace()
+                            .size(12.0)
+                            .color(palette.text_secondary),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&container.image);
+            },
+        );
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+            if icon_button(ui, palette, UiIcon::Close, "Close inspector", true, None)
+                .clicked()
+            {
+                let store = Arc::clone(container_store);
+                rt.spawn(async move { store.select_for_inspection(None).await });
+            }
+            let shell_resp =
+                secondary_button_enabled(ui, palette, "Shell", container.is_running())
+                    .on_disabled_hover_text("Start the container to open a shell");
+            if shell_resp.clicked() {
+                container_store.open_shell(&container.id);
+            }
         });
-
-    ui.separator();
+    });
+    ui.add_space(14.0);
+    segmented_control(
+        ui,
+        palette,
+        &ContainerInspectorTab::ALL,
+        &mut ui_state.inspector_tab,
+        |t| t.title(),
+    );
+    ui.add_space(18.0);
 
     match ui_state.inspector_tab {
         ContainerInspectorTab::Logs => {
@@ -1071,94 +1070,94 @@ fn render_container_inspector(
                     .collect()
             };
 
-            Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut ui_state.log_search_text)
-                            .hint_text("Filter logs…")
-                            .desired_width(200.0),
-                    );
-                    if ui.checkbox(&mut follow, "Follow").changed() {
-                        container_store.state().follow_logs = follow;
-                    }
-                });
-                ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut ui_state.log_search_text)
+                        .hint_text("Filter logs…")
+                        .margin(Margin::symmetric(12, 9))
+                        .desired_width(200.0),
+                );
+                if ui.checkbox(&mut follow, "Follow").changed() {
+                    container_store.state().follow_logs = follow;
+                }
+            });
+            ui.add_space(14.0);
 
-                Frame::new()
-                    .fill(palette.console_background)
-                    .stroke(Stroke::new(1.0, palette.console_border))
-                    .corner_radius(CornerRadius::same(10))
-                    .show(ui, |ui| {
-                        terminal_header(
-                            ui,
-                            palette,
-                            &format!("{} · stdout/stderr", container.display_name()),
-                            is_streaming,
-                            |ui| {
-                                if secondary_button_enabled(
+            Frame::new()
+                .fill(palette.console_background)
+                .stroke(Stroke::new(1.0, palette.console_border))
+                .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
+                .show(ui, |ui| {
+                    terminal_header(
+                        ui,
+                        palette,
+                        &format!("{} · stdout/stderr", container.display_name()),
+                        is_streaming,
+                        |ui| {
+                            if secondary_button_enabled(
+                                ui,
+                                palette,
+                                "Clear",
+                                !log_lines.is_empty(),
+                            )
+                            .clicked()
+                            {
+                                container_store.clear_logs();
+                            }
+                            if !filtered.is_empty() {
+                                let joined = filtered
+                                    .iter()
+                                    .map(|s| s.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                copy_button(
                                     ui,
                                     palette,
-                                    "Clear",
-                                    !log_lines.is_empty(),
-                                )
-                                .clicked()
-                                {
-                                    container_store.clear_logs();
-                                }
-                                if !filtered.is_empty() {
-                                    let joined = filtered
-                                        .iter()
-                                        .map(|s| s.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join("\n");
-                                    copy_button(
-                                        ui,
-                                        palette,
-                                        ("ctr_logs_copy", &container.id),
-                                        "Copy",
-                                        &joined,
+                                    ("ctr_logs_copy", &container.id),
+                                    "Copy",
+                                    &joined,
+                                );
+                            } else {
+                                secondary_button_enabled(ui, palette, "Copy", false);
+                            }
+                        },
+                    );
+
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .stick_to_bottom(follow)
+                        .show(ui, |ui| {
+                            Frame::new().inner_margin(Margin::same(14)).show(ui, |ui| {
+                                if filtered.is_empty() {
+                                    let msg = if log_lines.is_empty() {
+                                        "Waiting for container log output…".to_string()
+                                    } else {
+                                        format!(
+                                            "No log lines match '{}'.",
+                                            ui_state.log_search_text
+                                        )
+                                    };
+                                    ui.label(
+                                        RichText::new(msg)
+                                            .monospace()
+                                            .color(palette.console_muted_text),
                                     );
                                 } else {
-                                    secondary_button_enabled(ui, palette, "Copy", false);
-                                }
-                            },
-                        );
-
-                        ScrollArea::vertical()
-                            .stick_to_bottom(follow)
-                            .show(ui, |ui| {
-                                Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
-                                    if filtered.is_empty() {
-                                        let msg = if log_lines.is_empty() {
-                                            "Waiting for container log output…".to_string()
-                                        } else {
-                                            format!(
-                                                "No log lines match '{}'.",
-                                                ui_state.log_search_text
-                                            )
-                                        };
-                                        ui.label(
-                                            RichText::new(msg)
-                                                .monospace()
-                                                .color(palette.console_muted_text),
-                                        );
-                                    } else {
-                                        for (idx, line) in filtered.iter().enumerate() {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(format!("{:>3}", idx + 1))
-                                                        .monospace()
-                                                        .size(10.5)
-                                                        .color(palette.console_line_number),
-                                                );
-                                                console_line_text(ui, palette, line);
-                                            });
-                                        }
+                                    for (idx, line) in filtered.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!("{:>3}", idx + 1))
+                                                    .monospace()
+                                                    .size(11.0)
+                                                    .color(palette.console_line_number),
+                                            );
+                                            console_line_text(ui, palette, line);
+                                        });
                                     }
-                                });
+                                }
                             });
-                    });
-            });
+                        });
+                });
         }
         ContainerInspectorTab::Stats => {
             let (history, latest) = {
@@ -1177,113 +1176,111 @@ fn render_container_inspector(
             };
 
             ScrollArea::vertical().show(ui, |ui| {
-                Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
-                    if !container.is_running() {
-                        empty_state(
-                            ui,
-                            palette,
-                            "STS",
-                            "Container is stopped",
-                            "Start the container to stream real-time CPU, memory, and I/O telemetry.",
-                            palette.stopped_dot,
-                            |_| {},
-                        );
-                    } else if history.is_empty() && latest.is_none() {
-                        ui.spinner();
-                        ui.label("Collecting container stats…");
-                    } else {
-                        if let Some(ref lat) = latest {
-                            ui.columns(2, |cols| {
-                                stat_card(
-                                    &mut cols[0],
-                                    palette,
-                                    "CPU",
-                                    &format!("{:.2}%", lat.cpu_percent),
-                                    None,
-                                    palette.accent,
-                                );
-                                let mem_val = if lat.mem_usage_raw.is_empty() {
-                                    format!("{:.1}%", lat.mem_percent)
+                if !container.is_running() {
+                    empty_state(
+                        ui,
+                        palette,
+                        "STS",
+                        "Container is stopped",
+                        "Start the container to stream real-time CPU, memory, and I/O telemetry.",
+                        palette.stopped_dot,
+                        |_| {},
+                    );
+                } else if history.is_empty() && latest.is_none() {
+                    ui.spinner();
+                    ui.label("Collecting container stats…");
+                } else {
+                    if let Some(ref lat) = latest {
+                        ui.columns(2, |cols| {
+                            stat_card(
+                                &mut cols[0],
+                                palette,
+                                "CPU",
+                                &format!("{:.2}%", lat.cpu_percent),
+                                None,
+                                palette.accent,
+                            );
+                            let mem_val = if lat.mem_usage_raw.is_empty() {
+                                format!("{:.1}%", lat.mem_percent)
+                            } else {
+                                lat.mem_usage_raw.clone()
+                            };
+                            stat_card(
+                                &mut cols[1],
+                                palette,
+                                "Memory",
+                                &mem_val,
+                                Some(&format!("{:.1}% of limit", lat.mem_percent)),
+                                palette.memory_tint,
+                            );
+                        });
+                        ui.add_space(8.0);
+                        ui.columns(2, |cols| {
+                            stat_card(
+                                &mut cols[0],
+                                palette,
+                                "Net I/O",
+                                if lat.net_io.is_empty() {
+                                    "—"
                                 } else {
-                                    lat.mem_usage_raw.clone()
-                                };
-                                stat_card(
-                                    &mut cols[1],
-                                    palette,
-                                    "Memory",
-                                    &mem_val,
-                                    Some(&format!("{:.1}% of limit", lat.mem_percent)),
-                                    palette.memory_tint,
-                                );
-                            });
-                            ui.add_space(8.0);
-                            ui.columns(2, |cols| {
-                                stat_card(
-                                    &mut cols[0],
-                                    palette,
-                                    "Net I/O",
-                                    if lat.net_io.is_empty() {
-                                        "—"
-                                    } else {
-                                        &lat.net_io
-                                    },
-                                    None,
-                                    palette.disk_tint,
-                                );
-                                stat_card(
-                                    &mut cols[1],
-                                    palette,
-                                    "Block I/O",
-                                    if lat.block_io.is_empty() {
-                                        "—"
-                                    } else {
-                                        &lat.block_io
-                                    },
-                                    None,
-                                    palette.running_dot,
-                                );
-                            });
-                            ui.add_space(10.0);
-                        }
-
-                        let cpu_vals: Vec<f64> = history.iter().map(|s| s.cpu_percent).collect();
-                        let cpu_badge = history
-                            .last()
-                            .map(|s| format!("{:.2}%", s.cpu_percent))
-                            .unwrap_or_else(|| "—".to_string());
-                        sparkline_chart_card(
-                            ui,
-                            palette,
-                            "CPU Utilization",
-                            &cpu_badge,
-                            &cpu_vals,
-                            10.0,
-                            "%",
-                            palette.accent,
-                        );
+                                    &lat.net_io
+                                },
+                                None,
+                                palette.disk_tint,
+                            );
+                            stat_card(
+                                &mut cols[1],
+                                palette,
+                                "Block I/O",
+                                if lat.block_io.is_empty() {
+                                    "—"
+                                } else {
+                                    &lat.block_io
+                                },
+                                None,
+                                palette.running_dot,
+                            );
+                        });
                         ui.add_space(10.0);
-
-                        let mem_vals: Vec<f64> = history
-                            .iter()
-                            .map(|s| s.mem_usage_bytes as f64 / (1024.0 * 1024.0))
-                            .collect();
-                        let mem_badge = history
-                            .last()
-                            .filter(|s| !s.mem_usage_raw.is_empty())
-                            .map(|s| s.mem_usage_raw.clone())
-                            .unwrap_or_else(|| "—".to_string());
-                        sparkline_chart_card(
-                            ui,
-                            palette,
-                            "Memory Footprint",
-                            &mem_badge,
-                            &mem_vals,
-                            16.0,
-                            " MiB",
-                            palette.memory_tint,
-                        );
                     }
-                });
+
+                    let cpu_vals: Vec<f64> = history.iter().map(|s| s.cpu_percent).collect();
+                    let cpu_badge = history
+                        .last()
+                        .map(|s| format!("{:.2}%", s.cpu_percent))
+                        .unwrap_or_else(|| "—".to_string());
+                    sparkline_chart_card(
+                        ui,
+                        palette,
+                        "CPU Utilization",
+                        &cpu_badge,
+                        &cpu_vals,
+                        10.0,
+                        "%",
+                        palette.accent,
+                    );
+                    ui.add_space(10.0);
+
+                    let mem_vals: Vec<f64> = history
+                        .iter()
+                        .map(|s| s.mem_usage_bytes as f64 / (1024.0 * 1024.0))
+                        .collect();
+                    let mem_badge = history
+                        .last()
+                        .filter(|s| !s.mem_usage_raw.is_empty())
+                        .map(|s| s.mem_usage_raw.clone())
+                        .unwrap_or_else(|| "—".to_string());
+                    sparkline_chart_card(
+                        ui,
+                        palette,
+                        "Memory Footprint",
+                        &mem_badge,
+                        &mem_vals,
+                        16.0,
+                        " MiB",
+                        palette.memory_tint,
+                    );
+                }
             });
         }
         ContainerInspectorTab::Inspect => {
@@ -1303,249 +1300,247 @@ fn render_container_inspector(
             };
 
             ScrollArea::vertical().show(ui, |ui| {
-                Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
-                    section_header(ui, palette, "Container Details", |ui| {
-                        if secondary_button(ui, palette, "Reload").clicked() {
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            rt.spawn(async move { store.load_inspect(&cid).await });
-                        }
-                    });
-                    ui.add_space(8.0);
-
-                    if let Some(info) = info {
-                        ui.label(
-                            RichText::new(format!("ENVIRONMENT VARIABLES ({})", info.env.len()))
-                                .size(11.0)
-                                .strong()
-                                .color(palette.text_secondary),
-                        );
-                        colima_card(ui, palette, 10, None, |ui| {
-                            if info.env.is_empty() {
-                                ui.label("No environment variables configured.");
-                            } else {
-                                for (idx, env) in info.env.iter().enumerate() {
-                                    let is_secret = env.is_secret();
-                                    let revealed = !is_secret
-                                        || ui_state.revealed_env_ids.contains(&env.id);
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&env.key)
-                                                    .monospace()
-                                                    .strong()
-                                                    .size(11.5)
-                                                    .color(palette.text_primary),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(&env.key);
-                                        if is_secret {
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    if secondary_button(
-                                                        ui,
-                                                        palette,
-                                                        if revealed { "Hide" } else { "Reveal" },
-                                                    )
-                                                    .clicked()
-                                                    {
-                                                        if ui_state
-                                                            .revealed_env_ids
-                                                            .contains(&env.id)
-                                                        {
-                                                            ui_state
-                                                                .revealed_env_ids
-                                                                .remove(&env.id);
-                                                        } else {
-                                                            ui_state
-                                                                .revealed_env_ids
-                                                                .insert(env.id.clone());
-                                                        }
-                                                    }
-                                                },
-                                            );
-                                        }
-                                    });
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(if revealed {
-                                                &env.value
-                                            } else {
-                                                "••••••••"
-                                            })
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(palette.text_secondary),
-                                        )
-                                        .wrap(),
-                                    );
-                                    if idx + 1 < info.env.len() {
-                                        ui.add_space(4.0);
-                                        ui.separator();
-                                        ui.add_space(4.0);
-                                    }
-                                }
-                            }
-                        });
-
-                        ui.add_space(10.0);
-                        ui.label(
-                            RichText::new(format!("MOUNTS ({})", info.mounts.len()))
-                                .size(11.0)
-                                .strong()
-                                .color(palette.text_secondary),
-                        );
-                        if info.mounts.is_empty() {
-                            colima_card(ui, palette, 10, None, |ui| {
-                                ui.label("No mounts attached.");
-                            });
-                        } else {
-                            for mount in &info.mounts {
-                                colima_card(ui, palette, 10, None, |ui| {
-                                    ui.horizontal(|ui| {
-                                        let mt = if mount.mount_type.is_empty() {
-                                            "mount"
-                                        } else {
-                                            &mount.mount_type
-                                        };
-                                        meta_chip(ui, palette, mt, false, None);
-                                        meta_chip(
-                                            ui,
-                                            palette,
-                                            if mount.read_only { "RO" } else { "RW" },
-                                            true,
-                                            if mount.read_only {
-                                                None
-                                            } else {
-                                                Some(palette.accent)
-                                            },
-                                        );
-                                    });
-                                    ui.add_space(4.0);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(format!(
-                                                "{} → {}",
-                                                mount.source, mount.destination
-                                            ))
-                                            .monospace()
-                                            .size(11.5),
-                                        )
-                                        .wrap(),
-                                    );
-                                });
-                                ui.add_space(6.0);
-                            }
-                        }
-
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("PORTS ({})", info.ports.len()))
-                                .size(11.0)
-                                .strong()
-                                .color(palette.text_secondary),
-                        );
-                        colima_card(ui, palette, 10, None, |ui| {
-                            if info.ports.is_empty() {
-                                ui.label("No port bindings configured.");
-                            } else {
-                                for p in &info.ports {
-                                    ui.add(
-                                        egui::Label::new(RichText::new(p).monospace().size(11.5))
-                                            .wrap(),
-                                    );
-                                }
-                            }
-                        });
-
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("NETWORKS ({})", info.networks.len()))
-                                .size(11.0)
-                                .strong()
-                                .color(palette.text_secondary),
-                        );
-                        if info.networks.is_empty() {
-                            colima_card(ui, palette, 10, None, |ui| {
-                                ui.label("No networks attached.");
-                            });
-                        } else {
-                            for net in &info.networks {
-                                colima_card(ui, palette, 10, None, |ui| {
-                                    ui.label(RichText::new(&net.name).strong().size(12.0));
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(format!(
-                                                "IP: {} · Gateway: {}",
-                                                if net.ip_address.is_empty() {
-                                                    "—"
-                                                } else {
-                                                    &net.ip_address
-                                                },
-                                                if net.gateway.is_empty() {
-                                                    "—"
-                                                } else {
-                                                    &net.gateway
-                                                }
-                                            ))
-                                            .monospace()
-                                            .size(11.5),
-                                        )
-                                        .wrap(),
-                                    );
-                                });
-                                ui.add_space(6.0);
-                            }
-                        }
-                    } else {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Loading inspect metadata…");
-                        });
+                section_header(ui, palette, "Container Details", |ui| {
+                    if secondary_button(ui, palette, "Reload").clicked() {
+                        let store = Arc::clone(container_store);
+                        let cid = container.id.clone();
+                        rt.spawn(async move { store.load_inspect(&cid).await });
                     }
                 });
+                ui.add_space(8.0);
+
+                if let Some(info) = info {
+                    ui.label(caption_text(
+                        &format!("ENVIRONMENT VARIABLES ({})", info.env.len()),
+                        palette.text_secondary,
+                    ));
+                    ui.add_space(8.0);
+                    detail_card(ui, palette, |ui| {
+                        if info.env.is_empty() {
+                            ui.label("No environment variables configured.");
+                        } else {
+                            for (idx, env) in info.env.iter().enumerate() {
+                                let is_secret = env.is_secret();
+                                let revealed = !is_secret
+                                    || ui_state.revealed_env_ids.contains(&env.id);
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&env.key)
+                                                .monospace()
+                                                .strong()
+                                                .size(11.5)
+                                                .color(palette.text_primary),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&env.key);
+                                    if is_secret {
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if secondary_button(
+                                                    ui,
+                                                    palette,
+                                                    if revealed { "Hide" } else { "Reveal" },
+                                                )
+                                                .clicked()
+                                                {
+                                                    if ui_state
+                                                        .revealed_env_ids
+                                                        .contains(&env.id)
+                                                    {
+                                                        ui_state
+                                                            .revealed_env_ids
+                                                            .remove(&env.id);
+                                                    } else {
+                                                        ui_state
+                                                            .revealed_env_ids
+                                                            .insert(env.id.clone());
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    }
+                                });
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(if revealed {
+                                            &env.value
+                                        } else {
+                                            "••••••••"
+                                        })
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(palette.text_secondary),
+                                    )
+                                    .wrap(),
+                                );
+                                if idx + 1 < info.env.len() {
+                                    ui.add_space(12.0);
+                                }
+                            }
+                        }
+                    });
+
+                    ui.add_space(18.0);
+                    ui.label(caption_text(
+                        &format!("MOUNTS ({})", info.mounts.len()),
+                        palette.text_secondary,
+                    ));
+                    ui.add_space(8.0);
+                    if info.mounts.is_empty() {
+                        detail_card(ui, palette, |ui| {
+                            ui.label("No mounts attached.");
+                        });
+                    } else {
+                        for mount in &info.mounts {
+                            detail_card(ui, palette, |ui| {
+                                ui.horizontal(|ui| {
+                                    let mt = if mount.mount_type.is_empty() {
+                                        "mount"
+                                    } else {
+                                        &mount.mount_type
+                                    };
+                                    meta_chip(ui, palette, mt, false, None);
+                                    meta_chip(
+                                        ui,
+                                        palette,
+                                        if mount.read_only { "RO" } else { "RW" },
+                                        true,
+                                        if mount.read_only {
+                                            None
+                                        } else {
+                                            Some(palette.accent)
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "{} → {}",
+                                            mount.source, mount.destination
+                                        ))
+                                        .monospace()
+                                        .size(11.5),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                            ui.add_space(6.0);
+                        }
+                    }
+
+                    ui.add_space(18.0);
+                    ui.label(caption_text(
+                        &format!("PORTS ({})", info.ports.len()),
+                        palette.text_secondary,
+                    ));
+                    ui.add_space(8.0);
+                    detail_card(ui, palette, |ui| {
+                        if info.ports.is_empty() {
+                            ui.label("No port bindings configured.");
+                        } else {
+                            for p in &info.ports {
+                                ui.add(
+                                    egui::Label::new(RichText::new(p).monospace().size(11.5))
+                                        .wrap(),
+                                );
+                            }
+                        }
+                    });
+
+                    ui.add_space(18.0);
+                    ui.label(caption_text(
+                        &format!("NETWORKS ({})", info.networks.len()),
+                        palette.text_secondary,
+                    ));
+                    ui.add_space(8.0);
+                    if info.networks.is_empty() {
+                        detail_card(ui, palette, |ui| {
+                            ui.label("No networks attached.");
+                        });
+                    } else {
+                        for net in &info.networks {
+                            detail_card(ui, palette, |ui| {
+                                ui.label(RichText::new(&net.name).strong().size(12.0));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "IP: {} · Gateway: {}",
+                                            if net.ip_address.is_empty() {
+                                                "—"
+                                            } else {
+                                                &net.ip_address
+                                            },
+                                            if net.gateway.is_empty() {
+                                                "—"
+                                            } else {
+                                                &net.gateway
+                                            }
+                                        ))
+                                        .monospace()
+                                        .size(11.5),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                            ui.add_space(6.0);
+                        }
+                    }
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Loading inspect metadata…");
+                    });
+                }
             });
         }
         ContainerInspectorTab::Exec => {
-            Frame::new().inner_margin(Margin::same(14)).show(ui, |ui| {
-                colima_card(ui, palette, 16, Some(palette.accent), |ui| {
-                    ui.label(RichText::new("Interactive Shell").strong().size(15.0));
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "Launches Terminal.app inside '{}' using bash with automatic fallback to sh.",
-                                container.display_name()
-                            ))
-                            .size(12.0)
-                            .color(palette.text_secondary),
-                        )
-                        .wrap(),
-                    );
-                    ui.add_space(10.0);
-                    let shell_btn = primary_button_enabled(
-                        ui,
-                        palette,
-                        "Open shell in Terminal",
-                        container.is_running(),
+            colima_card(ui, palette, 24, None, |ui| {
+                section_header(ui, palette, "Interactive Shell", |_| {});
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "Launches Terminal.app inside '{}' using bash with automatic fallback to sh.",
+                            container.display_name()
+                        ))
+                        .size(13.0)
+                        .color(palette.text_secondary),
                     )
-                    .on_disabled_hover_text("Start the container to open an interactive shell");
-                    if shell_btn.clicked() {
-                        container_store.open_shell(&container.id);
-                    }
-                    if !container.is_running() {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(
-                                "Start the container before opening an interactive shell.",
-                            )
-                            .size(11.5)
-                            .color(palette.text_secondary),
-                        );
-                    }
-                });
+                    .wrap(),
+                );
+                ui.add_space(14.0);
+                let shell_btn = primary_button_enabled(
+                    ui,
+                    palette,
+                    "Open shell in Terminal",
+                    container.is_running(),
+                )
+                .on_disabled_hover_text("Start the container to open an interactive shell");
+                if shell_btn.clicked() {
+                    container_store.open_shell(&container.id);
+                }
+                if !container.is_running() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "Start the container before opening an interactive shell.",
+                        )
+                        .size(11.5)
+                        .color(palette.text_secondary),
+                    );
+                }
             });
         }
     }
+}
+
+/// Full-width white card for one inspect section.
+fn detail_card(ui: &mut Ui, palette: &ColimaPalette, add_contents: impl FnOnce(&mut Ui)) {
+    colima_card(ui, palette, 16, None, |ui| {
+        ui.set_min_width(ui.available_width());
+        add_contents(ui);
+    });
 }

@@ -17,61 +17,45 @@
 
 ### Color Palette
 
-| Role | Hex | CSS Variable |
-|------|-----|--------------|
-| Primary | `#1E293B` | `--color-primary` |
-| On Primary | `#FFFFFF` | `--color-on-primary` |
-| Secondary | `#334155` | `--color-secondary` |
-| On Secondary | `#FFFFFF` | `--color-on-secondary` |
-| Accent/CTA | `#22C55E` | `--color-accent` |
-| On Accent/CTA | `#0F172A` | `--color-on-accent` |
-| Background | `#0F172A` | `--color-background` |
-| Foreground | `#F8FAFC` | `--color-foreground` |
-| Card | `#1B2336` | `--color-card` |
-| Card Foreground | `#F8FAFC` | `--color-card-foreground` |
-| Muted | `#272F42` | `--color-muted` |
-| Muted Foreground | `#94A3B8` | `--color-muted-foreground` |
-| Border | `#475569` | `--color-border` |
-| Destructive | `#EF4444` | `--color-destructive` |
-| On Destructive | `#000000` | `--color-on-destructive` |
-| Ring | `#FFFFFF` | `--color-ring` |
+Spec: `pages/overview-mockup.png`. Code: `src/core/theme.rs` (`ColimaPalette::light` / `dark`). Light values:
 
-**Color Notes:** Code dark + run green
+| Role | Hex | Palette field |
+|------|-----|---------------|
+| Primary (buttons, selected text) | `#13345C` | `accent_button`, `accent_text` |
+| On Primary | `#FFFFFF` | `on_accent` |
+| Gauge ring | `#296194` on `#EBEDFD` | `accent_cyan`, `surface_hover` |
+| Canvas (page) | `#FAF8FE` | `canvas_background` |
+| Sidebar | `#F2F3FE` | `shell_background` |
+| Card | `#FFFFFF`, borderless | `surface` |
+| Inset / tile / pill | `#F2F3FE` | `surface_inset` |
+| Text | `#151B2D` / `#43474E` | `text_primary` / `text_secondary` |
+| Divider / outline | `#E5E7F1` / `#C3C7D0` | `border` / `border_strong` |
+| Running pill | `#DCF9E8` text `#295E48` | `running_fill` / `running_text` |
+| Stopped pill | `#EBEDFD` | `stopped_fill` |
+| Destructive tonal | `#F9DBD7` text `#8C1D18` | `destructive_fill` / `destructive` |
+| Console | `#2A3042`, accent `#A8C8FA` | `console_background`, `console_info_text` |
+
+Dark mode mirrors these roles (accent `#A8C8FA`, canvas `#121318`, card `#1E2029`). The contrast test in `tests/ui_smoke_tests.rs` guards both.
 
 ### Typography
 
-- **Heading Font:** JetBrains Mono
-- **Body Font:** Sukhumvit Set (macOS system font, Text weight; also the Thai fallback for monospace). The app uses this, not the Google Fonts below.
-- **Mood:** code, developer, technical, precise, functional, hacker
-- **Google Fonts:** [JetBrains Mono + IBM Plex Sans](https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap)
+- **UI font:** Sukhumvit Set (macOS system font) in four weights: Regular (Text), Medium, SemiBold, Bold (`Weight::family()`). Line height uses the OS/2 typo metrics (~1.18em).
+- **Code font:** SF Mono; `mono_semibold_family()` is SF Mono at wght 600 for emphasized values and console lines.
+- **Scale:** page title 28 Bold; card titles 18 SemiBold; stat values 21 Medium; buttons 14 SemiBold; body 13-14; uppercase captions 13 (14 inside tiles) with letter spacing.
 
-**CSS Import:**
-```css
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-```
+### Layout and Spacing
 
-### Spacing Variables
+| Token | Value |
+|-------|-------|
+| Window | 1369x1095 default, 1280x720 minimum |
+| Sidebar | 272 wide; margins 25 / 26, top 55 (traffic lights sit above) |
+| Page margins | left 34, right 32, top 33 |
+| Row gap | 26 between header, tabs and card rows |
+| Card gap | 18 between cards in a row; card padding 25-26 |
+| Radius | card 14, button 10, tile 8, pill 6 |
+| Heights | button 36, icon button 32, tabs track 36, stat card 139, tile 110 |
 
-*Density: 8/10 — Dense / Dashboard*
-
-| Token | Value | Usage |
-|-------|-------|-------|
-| `--space-xs` | `2px` / `0.125rem` | Tight gaps |
-| `--space-sm` | `4px` / `0.25rem` | Icon gaps, inline spacing |
-| `--space-md` | `8px` / `0.5rem` | Standard padding |
-| `--space-lg` | `12px` / `0.75rem` | Section padding |
-| `--space-xl` | `16px` / `1rem` | Large gaps |
-| `--space-2xl` | `24px` / `1.5rem` | Section margins |
-| `--space-3xl` | `32px` / `2rem` | Hero padding |
-
-### Shadow Depths
-
-| Level | Value | Usage |
-|-------|-------|-------|
-| `--shadow-sm` | `0 1px 2px rgba(0,0,0,0.05)` | Subtle lift |
-| `--shadow-md` | `0 4px 6px rgba(0,0,0,0.1)` | Cards, buttons |
-| `--shadow-lg` | `0 10px 15px rgba(0,0,0,0.1)` | Modals, dropdowns |
-| `--shadow-xl` | `0 20px 25px rgba(0,0,0,0.15)` | Hero images, featured cards |
+No shadows: cards sit flat on the canvas.
 
 ---
 

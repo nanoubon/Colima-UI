@@ -1,21 +1,21 @@
 use std::sync::Arc;
 
 use egui::{
-    Align, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, ScrollArea, Stroke,
-    TextEdit, Ui, Vec2,
+    Align, Align2, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, ScrollArea, TextEdit, Ui,
+    Vec2,
 };
 
-use crate::core::theme::ColimaPalette;
+use crate::core::theme::{mono_semibold_family, ColimaMetrics, ColimaPalette, Weight};
 use crate::models::container::RunContainerConfig;
-use crate::models::image::{DockerImage, DockerVolume};
+use crate::models::image::{DockerImage, DockerVolume, PullProgress};
 use crate::models::profile::ColimaProfile;
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
-    colima_card, copy_button, destructive_button_enabled, empty_state, launchpad_tile, meta_chip,
-    notice_banner, primary_button, primary_button_enabled, secondary_button, section_header,
-    status_pill, NoticeKind, UiIcon,
+    caption_text, colima_card, copy_button, destructive_button_enabled, empty_state, heading_text,
+    launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled,
+    secondary_button, section_header, status_pill, NoticeKind, UiIcon, BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{
     ActiveModal, DestructiveActionKind, DestructiveConfirmation, ImageInspectSheetState,
@@ -161,285 +161,207 @@ pub fn render_images_view(
         ui_state.show_prune_notice = last_prune_notice.is_some();
     }
 
-    // Workspace Header
-    Frame::new()
-        .fill(palette.surface)
-        .corner_radius(CornerRadius {
-            nw: 11,
-            ne: 11,
-            sw: 0,
-            se: 0,
-        })
-        .inner_margin(Margin::symmetric(20, 14))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Images")
-                        .size(20.0)
-                        .strong()
-                        .color(palette.text_primary),
+    // Page layout follows the Overview (design-system/colima-ui/pages/overview-mockup.png).
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let page_margin = Margin { left: 34, right: 32, top: 33, bottom: 0 };
+    Frame::new().inner_margin(page_margin).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.horizontal(|ui| {
+            ui.set_min_height(BUTTON_HEIGHT);
+            ui.spacing_mut().item_spacing.x = 13.0;
+            ui.label(heading_text("Images").size(28.0).color(palette.text_primary));
+            meta_chip(
+                ui,
+                palette,
+                &format!("{} local", images.len()),
+                true,
+                Some(palette.memory_tint),
+            );
+            ui.spacing_mut().item_spacing.x = 6.0;
+            meta_chip(ui, palette, &profile.name, true, Some(palette.accent));
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+                if secondary_button(ui, palette, "Refresh").clicked() {
+                    let ctr_store = Arc::clone(container_store);
+                    let img_store = Arc::clone(image_store);
+                    rt.spawn(async move {
+                        ctr_store.refresh(false).await;
+                        let active = ctr_store.state().active_container_images();
+                        img_store.refresh(active, false).await;
+                    });
+                }
+
+                let prune = secondary_button(ui, palette, "Prune ▾");
+                egui::Popup::menu(&prune).show(|ui| {
+                    if ui.button("Prune dangling images").clicked() {
+                        *active_modal = Some(ActiveModal::ConfirmDestructive(
+                            DestructiveConfirmation::standard(
+                                "Prune dangling images?",
+                                format!(
+                                    "Removes untagged (<none>:<none>) image layers on profile '{}'. Tagged and in-use images will not be deleted.",
+                                    profile.name
+                                ),
+                                "Prune dangling",
+                                DestructiveActionKind::PruneDanglingImages,
+                            ),
+                        ));
+                        ui.close();
+                    }
+                    if ui
+                        .button(
+                            RichText::new("Prune all unused images…").color(palette.destructive),
+                        )
+                        .clicked()
+                    {
+                        *active_modal = Some(ActiveModal::ConfirmDestructive(
+                            DestructiveConfirmation::strong(
+                                "Prune all unused images?",
+                                format!(
+                                    "Removes EVERY image not currently referenced by an existing container on profile '{}' (docker image prune -a). Future runs will need to pull them again.",
+                                    profile.name
+                                ),
+                                profile.name.clone(),
+                                "Prune all unused",
+                                DestructiveActionKind::PruneAllUnusedImages,
+                            ),
+                        ));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(RichText::new("Prune unused volumes…").color(palette.destructive))
+                        .clicked()
+                    {
+                        *active_modal = Some(ActiveModal::ConfirmDestructive(
+                            DestructiveConfirmation::strong(
+                                "Prune unused volumes?",
+                                format!(
+                                    "Permanently deletes EVERY volume not used by an existing container on profile '{}' (volume prune -a), including database data of stopped-and-removed containers.",
+                                    profile.name
+                                ),
+                                profile.name.clone(),
+                                "Prune volumes",
+                                DestructiveActionKind::PruneVolumes,
+                            ),
+                        ));
+                        ui.close();
+                    }
+                });
+            });
+        });
+        ui.add_space(26.0);
+    });
+
+    ScrollArea::vertical().show(ui, |ui| {
+        let margin = Margin { left: 34, right: 32, top: 0, bottom: 32 };
+        Frame::new().inner_margin(margin).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+            if let Some(err) = last_error {
+                if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
+                    image_store.dismiss_error();
+                }
+                ui.add_space(16.0);
+            }
+            if ui_state.show_prune_notice
+                && let Some(notice) = last_prune_notice
+            {
+                if notice_banner(ui, palette, NoticeKind::Success, &notice, false) {
+                    ui_state.show_prune_notice = false;
+                }
+                ui.add_space(16.0);
+            }
+
+            if capabilities.supports_system_df && !total_disk_summary.is_empty() {
+                page_card(ui, palette, "Disk usage", |ui| {
+                    meta_chip(ui, palette, &total_disk_summary, true, Some(palette.disk_tint));
+                }, |ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    ui.columns(disk_usage.len(), |cols| {
+                        for (col, item) in cols.iter_mut().zip(&disk_usage) {
+                            Frame::new()
+                                .fill(palette.surface_inset)
+                                .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+                                .inner_margin(Margin::same(16))
+                                .show(col, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing.y = 7.0;
+                                    ui.label(caption_text(
+                                        &item.usage_type.to_uppercase(),
+                                        palette.text_secondary,
+                                    ));
+                                    ui.label(
+                                        RichText::new(&item.size)
+                                            .size(16.0)
+                                            .family(mono_semibold_family())
+                                            .color(palette.text_primary),
+                                    );
+                                });
+                        }
+                    });
+                });
+                ui.add_space(26.0);
+            }
+
+            page_card(ui, palette, "Local images", |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let can_pull = !pull_reference.trim().is_empty() && !is_pulling;
+                if primary_button_enabled(ui, palette, "Pull", can_pull).clicked() {
+                    image_store.start_pull(None, rt);
+                }
+                let pull_resp = ui.add(
+                    TextEdit::singleline(&mut pull_reference)
+                        .hint_text("Pull image (e.g. nginx:latest)")
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(210.0)
+                        .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
+                        .align(Align2::LEFT_CENTER),
                 );
+                if pull_resp.changed() {
+                    image_store.state().pull_reference = pull_reference.clone();
+                }
+                if pull_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && can_pull {
+                    image_store.start_pull(None, rt);
+                }
                 meta_chip(
                     ui,
                     palette,
-                    &format!("{} local", images.len()),
+                    if run_context_name.is_none() { "pull" } else { "docker pull" },
                     true,
-                    Some(palette.memory_tint),
+                    Some(palette.accent_cyan),
                 );
-                meta_chip(ui, palette, &profile.name, true, Some(palette.accent));
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if secondary_button(ui, palette, "Refresh").clicked() {
-                        let ctr_store = Arc::clone(container_store);
-                        let img_store = Arc::clone(image_store);
-                        rt.spawn(async move {
-                            ctr_store.refresh(false).await;
-                            let active = ctr_store.state().active_container_images();
-                            img_store.refresh(active, false).await;
-                        });
-                    }
-
-                    ui.menu_button("Prune ▾", |ui| {
-                        if ui.button("Prune dangling images").clicked() {
-                            *active_modal = Some(ActiveModal::ConfirmDestructive(
-                                DestructiveConfirmation::standard(
-                                    "Prune dangling images?",
-                                    format!(
-                                        "Removes untagged (<none>:<none>) image layers on profile '{}'. Tagged and in-use images will not be deleted.",
-                                        profile.name
-                                    ),
-                                    "Prune dangling",
-                                    DestructiveActionKind::PruneDanglingImages,
-                                ),
-                            ));
-                            ui.close();
-                        }
-                        if ui
-                            .button(
-                                RichText::new("Prune all unused images…")
-                                    .color(palette.destructive),
-                            )
-                            .clicked()
-                        {
-                            *active_modal = Some(ActiveModal::ConfirmDestructive(
-                                DestructiveConfirmation::strong(
-                                    "Prune all unused images?",
-                                    format!(
-                                        "Removes EVERY image not currently referenced by an existing container on profile '{}' (docker image prune -a). Future runs will need to pull them again.",
-                                        profile.name
-                                    ),
-                                    profile.name.clone(),
-                                    "Prune all unused",
-                                    DestructiveActionKind::PruneAllUnusedImages,
-                                ),
-                            ));
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui
-                            .button(
-                                RichText::new("Prune unused volumes…")
-                                    .color(palette.destructive),
-                            )
-                            .clicked()
-                        {
-                            *active_modal = Some(ActiveModal::ConfirmDestructive(
-                                DestructiveConfirmation::strong(
-                                    "Prune unused volumes?",
-                                    format!(
-                                        "Permanently deletes EVERY volume not used by an existing container on profile '{}' (volume prune -a), including database data of stopped-and-removed containers.",
-                                        profile.name
-                                    ),
-                                    profile.name.clone(),
-                                    "Prune volumes",
-                                    DestructiveActionKind::PruneVolumes,
-                                ),
-                            ));
-                            ui.close();
-                        }
-                    });
-                });
-            });
-
-            if is_pulling {
-                ui.add_space(10.0);
-                let last_line = pull_progress
-                    .as_ref()
-                    .map(|p| p.last_line.as_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("Starting pull…");
-                Frame::new()
-                    .fill(palette.surface_inset)
-                    .stroke(Stroke::new(1.0, palette.accent.gamma_multiply(0.3)))
-                    .corner_radius(CornerRadius::same(9))
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if destructive_button_enabled(ui, palette, "Cancel", false, true)
-                                    .clicked()
-                                {
-                                    image_store.cancel_pull();
-                                }
-                                let rem_w = ui.available_width().max(80.0);
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(rem_w, ui.available_height()),
-                                    Layout::left_to_right(Align::Center),
-                                    |ui| {
-                                        if let Some(frac) =
-                                            pull_progress.as_ref().and_then(|p| p.overall_fraction())
-                                        {
-                                            ui.add(
-                                                ProgressBar::new(frac as f32)
-                                                    .desired_width(180.0)
-                                                    .fill(palette.accent),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{}%",
-                                                    (frac * 100.0).round() as i32
-                                                ))
-                                                .monospace()
-                                                .strong()
-                                                .color(palette.accent_text),
-                                            );
-                                        } else {
-                                            ui.spinner();
-                                        }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(last_line)
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(palette.text_secondary),
-                                            )
-                                            .truncate(),
-                                        );
-                                    },
-                                );
-                            });
-                        });
-                    });
-            }
-        });
-
-    ui.separator();
-
-    // Search + Pull Toolbar Strip & Storage Breakdown
-    Frame::new()
-        .fill(palette.surface.gamma_multiply(0.85))
-        .inner_margin(Margin::symmetric(16, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let can_pull = !pull_reference.trim().is_empty() && !is_pulling;
-                    if primary_button_enabled(ui, palette, "Pull", can_pull).clicked() {
-                        image_store.start_pull(None, rt);
-                    }
-
-                    let pull_resp = ui.add(
-                        TextEdit::singleline(&mut pull_reference)
-                            .hint_text("Pull image (e.g. nginx:latest)")
-                            .font(egui::TextStyle::Monospace)
-                            .desired_width(210.0),
-                    );
-                    if pull_resp.changed() {
-                        image_store.state().pull_reference = pull_reference.clone();
-                    }
-                    if pull_resp.lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        && can_pull
-                    {
-                        image_store.start_pull(None, rt);
-                    }
-                    meta_chip(
-                        ui,
-                        palette,
-                        if run_context_name.is_none() {
-                            "pull"
-                        } else {
-                            "docker pull"
-                        },
-                        true,
-                        Some(palette.accent_cyan),
-                    );
-
-                    let rem_w = ui.available_width().max(80.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(rem_w, ui.available_height()),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            let search_w = ui.available_width().clamp(140.0, 240.0);
-                            if ui
-                                .add(
-                                    TextEdit::singleline(&mut search_text)
-                                        .hint_text("Search repositories or tags…")
-                                        .desired_width(search_w),
-                                )
-                                .changed()
-                            {
-                                image_store.state().search_text = search_text;
-                            }
-                        },
-                    );
-                });
-            });
-
-            if capabilities.supports_system_df && !total_disk_summary.is_empty() {
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    meta_chip(ui, palette, &total_disk_summary, true, Some(palette.disk_tint));
-                    for item in &disk_usage {
-                        meta_chip(
-                            ui,
-                            palette,
-                            &format!("{}: {}", item.usage_type, item.size),
-                            true,
-                            None,
-                        );
-                    }
-                });
-            }
-        });
-
-    ui.separator();
-
-    if let Some(err) = last_error {
-        Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
-            if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
-                image_store.dismiss_error();
-            }
-        });
-    }
-
-    if ui_state.show_prune_notice
-        && let Some(notice) = last_prune_notice
-    {
-        Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
-            if notice_banner(ui, palette, NoticeKind::Success, &notice, false) {
-                ui_state.show_prune_notice = false;
-            }
-        });
-    }
-
-    ScrollArea::vertical().show(ui, |ui| {
-        Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
-            if images.is_empty() {
-                if is_loading && !has_loaded_once {
-                    colima_card(ui, palette, 28, None, |ui| {
+                ui.add_space(16.0);
+                let search_w = (ui.available_width() - 16.0).clamp(120.0, 240.0);
+                if ui
+                    .add(
+                        TextEdit::singleline(&mut search_text)
+                            .hint_text("Search repositories or tags…")
+                            .desired_width(search_w)
+                            .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
+                        .align(Align2::LEFT_CENTER),
+                    )
+                    .changed()
+                {
+                    image_store.state().search_text = search_text;
+                }
+            }, |ui| {
+                if is_pulling {
+                    render_pull_progress(ui, palette, pull_progress.as_ref(), image_store);
+                    ui.add_space(12.0);
+                }
+                if images.is_empty() {
+                    if is_loading && !has_loaded_once {
                         ui.vertical_centered(|ui| {
                             ui.spinner();
                             ui.add_space(8.0);
-                            ui.label(
-                                RichText::new("Loading local images…")
-                                    .color(palette.text_secondary),
-                            );
+                            ui.label(RichText::new("Loading local images…").color(palette.text_secondary));
                         });
-                    });
-                } else {
-                    colima_card(ui, palette, 24, Some(palette.memory_tint), |ui| {
+                    } else {
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("No local images yet").size(17.0).strong());
+                            ui.label(heading_text("No local images yet").size(17.0).color(palette.text_primary));
+                            ui.add_space(6.0);
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(
@@ -450,7 +372,8 @@ pub fn render_images_view(
                                 .wrap(),
                             );
                         });
-                        ui.add_space(14.0);
+                        ui.add_space(17.0);
+                        ui.spacing_mut().item_spacing.x = 14.0;
                         for pair in QUICK_PULL_SUGGESTIONS.chunks(2) {
                             ui.columns(2, |cols| {
                                 for (idx, (reference, subtitle)) in pair.iter().enumerate() {
@@ -469,27 +392,28 @@ pub fn render_images_view(
                                     }
                                 }
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(14.0);
                         }
-                    });
-                }
-            } else if filtered_images.is_empty() {
-                empty_state(
-                    ui,
-                    palette,
-                    "SRC",
-                    "No matching images",
-                    &format!("No images match '{}'.", image_store.state().search_text),
-                    palette.stopped_dot,
-                    |ui| {
-                        if secondary_button(ui, palette, "Clear search").clicked() {
-                            image_store.state().search_text.clear();
-                        }
-                    },
-                );
-            } else {
-                colima_card(ui, palette, 0, None, |ui| {
+                    }
+                } else if filtered_images.is_empty() {
+                    empty_state(
+                        ui,
+                        palette,
+                        "SRC",
+                        "No matching images",
+                        &format!("No images match '{}'.", image_store.state().search_text),
+                        palette.stopped_dot,
+                        |ui| {
+                            if secondary_button(ui, palette, "Clear search").clicked() {
+                                image_store.state().search_text.clear();
+                            }
+                        },
+                    );
+                } else {
                     for (idx, image) in filtered_images.iter().enumerate() {
+                        if idx > 0 {
+                            ui.separator();
+                        }
                         let is_in_flight = in_flight_ids.contains(&image.id)
                             || in_flight_ids.contains(&image.display_reference());
                         render_image_row(
@@ -503,42 +427,103 @@ pub fn render_images_view(
                             active_modal,
                             rt,
                         );
-                        if idx + 1 < filtered_images.len() {
-                            ui.separator();
-                        }
                     }
-                });
-            }
+                }
+            });
 
             if !volumes.is_empty() {
-                ui.add_space(16.0);
-                section_header(
-                    ui,
-                    palette,
-                    &format!("Volumes ({})", volumes.len()),
-                    |_| {},
-                );
-                ui.add_space(8.0);
-                colima_card(ui, palette, 0, None, |ui| {
+                ui.add_space(26.0);
+                page_card(ui, palette, &format!("Volumes ({})", volumes.len()), |_| {}, |ui| {
                     for (idx, vol) in volumes.iter().enumerate() {
-                        let vol_in_flight =
-                            in_flight_ids.contains(&ImageStore::volume_in_flight_key(&vol.name));
-                        render_volume_row(
-                            ui,
-                            palette,
-                            profile,
-                            vol,
-                            vol_in_flight,
-                            active_modal,
-                        );
-                        if idx + 1 < volumes.len() {
+                        if idx > 0 {
                             ui.separator();
                         }
+                        let vol_in_flight =
+                            in_flight_ids.contains(&ImageStore::volume_in_flight_key(&vol.name));
+                        render_volume_row(ui, palette, profile, vol, vol_in_flight, active_modal);
                     }
                 });
             }
         });
     });
+}
+
+/// Full-width white card with a section title, optional right-aligned header controls, and body.
+fn page_card(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    title: &str,
+    header_right: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui),
+) {
+    colima_card(ui, palette, 26, None, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        section_header(ui, palette, title, header_right);
+        ui.add_space(17.0);
+        body(ui);
+    });
+}
+
+fn render_pull_progress(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    pull_progress: Option<&PullProgress>,
+    image_store: &Arc<ImageStore>,
+) {
+    let last_line = pull_progress
+        .map(|p| p.last_line.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Starting pull…");
+    Frame::new()
+        .fill(palette.surface_inset)
+        .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+        .inner_margin(Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if destructive_button_enabled(ui, palette, "Cancel", false, true).clicked() {
+                        image_store.cancel_pull();
+                    }
+                    let rem_w = ui.available_width().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(rem_w, ui.available_height()),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            if let Some(frac) = pull_progress.and_then(|p| p.overall_fraction()) {
+                                // The bar's track is `extreme_bg_color`, which equals the inset fill.
+                                ui.visuals_mut().extreme_bg_color = palette.surface;
+                                ui.add(
+                                    ProgressBar::new(frac as f32)
+                                        .desired_width(180.0)
+                                        .desired_height(6.0)
+                                        .corner_radius(3)
+                                        .fill(palette.accent),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{}%", (frac * 100.0).round() as i32))
+                                        .size(13.0)
+                                        .family(mono_semibold_family())
+                                        .color(palette.accent_text),
+                                );
+                            } else {
+                                ui.spinner();
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(last_line)
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(palette.text_secondary),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                });
+            });
+        });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -554,75 +539,18 @@ fn render_image_row(
     rt: &tokio::runtime::Handle,
 ) {
     Frame::new()
-        .inner_margin(Margin::symmetric(14, 9))
+        .inner_margin(Margin::symmetric(0, 12))
         .show(ui, |ui| {
-            let left_w = (ui.available_width() - 250.0).max(140.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 0.0),
-                    Layout::top_down(Align::LEFT),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&image.repository)
-                                        .strong()
-                                        .size(13.0)
-                                        .color(if image.is_dangling() {
-                                            palette.text_secondary
-                                        } else {
-                                            palette.text_primary
-                                        }),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(image.display_reference());
-                            meta_chip(ui, palette, &image.tag, true, None);
-                            if image.is_dangling() {
-                                status_pill(
-                                    ui,
-                                    "Dangling",
-                                    palette.warning_text,
-                                    palette.warning_fill,
-                                    palette.warning_dot.gamma_multiply(0.28),
-                                );
-                            } else if image.in_use {
-                                status_pill(
-                                    ui,
-                                    "In use",
-                                    palette.running_text,
-                                    palette.running_fill,
-                                    palette.running_dot.gamma_multiply(0.28),
-                                );
-                            } else {
-                                status_pill(
-                                    ui,
-                                    "Unused",
-                                    palette.stopped_text,
-                                    palette.stopped_fill,
-                                    palette.border,
-                                );
-                            }
-                        });
-                        ui.label(
-                            RichText::new(format!(
-                                "{} · {} · {}",
-                                image.short_id(),
-                                image.size,
-                                image.created_since
-                            ))
-                            .monospace()
-                            .size(11.0)
-                            .color(palette.text_secondary),
-                        );
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.horizontal(|ui| {
+                // Two text lines (chip row + mono meta) are taller than the buttons.
+                ui.set_min_height(48.0);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // Buttons first (right to left) so they always fit; the text takes what remains.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if is_in_flight {
                         ui.spinner();
                     } else {
-                        if destructive_button_enabled(ui, palette, "Remove", false, true).clicked()
-                        {
+                        if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
                             let msg = if image.in_use {
                                 format!(
                                     "Image '{}' ({}) is currently in use by one or more containers. Removing it will force-remove the tag '{}' (rmi -f); the image is deleted only if no other tags reference it.",
@@ -674,17 +602,78 @@ fn render_image_row(
                             } else {
                                 image.display_reference()
                             };
-                            *active_modal =
-                                Some(ActiveModal::RunContainer(RunContainerSheetState {
-                                    config: RunContainerConfig {
-                                        image: initial_image,
-                                        ..Default::default()
-                                    },
-                                    context_name: run_context_name.clone(),
-                                    is_submitting: false,
-                                }));
+                            *active_modal = Some(ActiveModal::RunContainer(RunContainerSheetState {
+                                config: RunContainerConfig {
+                                    image: initial_image,
+                                    ..Default::default()
+                                },
+                                context_name: run_context_name.clone(),
+                                is_submitting: false,
+                            }));
                         }
                     }
+
+                    let rem_w = ui.available_width().max(140.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(rem_w, ui.available_height()),
+                        Layout::top_down(Align::LEFT),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&image.repository)
+                                            .size(14.0)
+                                            .family(Weight::SemiBold.family())
+                                            .color(if image.is_dangling() {
+                                                palette.text_secondary
+                                            } else {
+                                                palette.text_primary
+                                            }),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(image.display_reference());
+                                meta_chip(ui, palette, &image.tag, true, None);
+                                if image.is_dangling() {
+                                    status_pill(
+                                        ui,
+                                        "Dangling",
+                                        palette.warning_text,
+                                        palette.warning_fill,
+                                        palette.warning_fill,
+                                    );
+                                } else if image.in_use {
+                                    status_pill(
+                                        ui,
+                                        "In use",
+                                        palette.running_text,
+                                        palette.running_fill,
+                                        palette.running_fill,
+                                    );
+                                } else {
+                                    status_pill(
+                                        ui,
+                                        "Unused",
+                                        palette.stopped_text,
+                                        palette.stopped_fill,
+                                        palette.stopped_fill,
+                                    );
+                                }
+                            });
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} · {}",
+                                    image.short_id(),
+                                    image.size,
+                                    image.created_since
+                                ))
+                                .monospace()
+                                .size(12.0)
+                                .color(palette.text_secondary),
+                            );
+                        },
+                    );
                 });
             });
         });
@@ -699,9 +688,11 @@ fn render_volume_row(
     active_modal: &mut Option<ActiveModal>,
 ) {
     Frame::new()
-        .inner_margin(Margin::symmetric(14, 7))
+        .inner_margin(Margin::symmetric(0, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.set_min_height(BUTTON_HEIGHT);
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if is_in_flight {
                         ui.spinner();
@@ -734,7 +725,7 @@ fn render_volume_row(
                                     egui::Label::new(
                                         RichText::new(&vol.name)
                                             .monospace()
-                                            .size(12.5)
+                                            .size(13.0)
                                             .color(palette.text_primary),
                                     )
                                     .truncate(),
@@ -748,7 +739,7 @@ fn render_volume_row(
                                     "In use",
                                     palette.running_text,
                                     palette.running_fill,
-                                    palette.running_dot.gamma_multiply(0.28),
+                                    palette.running_fill,
                                 );
                             }
                         },

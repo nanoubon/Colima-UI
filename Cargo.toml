@@ -33,4 +33,6 @@ tray-icon = "0.28"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+egui_system_font_provider = "0.38.0"
 tempfile = "3"

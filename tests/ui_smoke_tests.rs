@@ -1,106 +1,21 @@
 mod common;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use colima_ui::core::launch_at_login::LaunchAtLoginManager;
-use colima_ui::core::settings::{AppSettings, AppearanceMode};
+use colima_ui::core::settings::AppearanceMode;
 use colima_ui::core::theme::ColimaPalette;
 use colima_ui::models::container::RunContainerConfig;
 use colima_ui::models::image::{DockerImage, PullProgress};
 use colima_ui::models::profile::{ColimaProfile, ColimaStatus, DockerContext, ProfileStatus};
-use colima_ui::services::colima_service::ColimaService;
-use colima_ui::stores::container_store::ContainerStore;
-use colima_ui::stores::image_store::ImageStore;
-use colima_ui::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
-use colima_ui::ui::app::ColimaUiApp;
+use colima_ui::stores::profile_store::{ProfileTab, SidebarSelection};
 use colima_ui::ui::containers_view::ContainerInspectorTab;
 use colima_ui::ui::sheets::{
     ActiveModal, DestructiveActionKind, DestructiveConfirmation, ImageInspectSheetState,
     NewProfileSheetState, RunContainerSheetState, TagImageSheetState,
 };
-use common::{load_fixture, MockBinaryLocator, MockRunner};
+use common::make_test_app;
 use egui::RawInput;
-use tempfile::tempdir;
 
-fn make_test_app(missing_colima: bool) -> (ColimaUiApp, tempfile::TempDir) {
-    let dir = tempdir().expect("tempdir");
-    let settings = Arc::new(Mutex::new(AppSettings::from_paths(
-        dir.path().join("settings.json"),
-        LaunchAtLoginManager::new(
-            dir.path().join("test.plist"),
-            Some(PathBuf::from("/tmp/colima-ui")),
-        ),
-    )));
-
-    let ps_raw = load_fixture("docker-ps.jsonl");
-    let stats_raw = load_fixture("docker-stats.jsonl");
-    let inspect_raw = load_fixture("docker-inspect.json");
-    let images_raw = load_fixture("docker-images.jsonl");
-    let history_raw = load_fixture("docker-history.jsonl");
-    let df_raw = load_fixture("docker-system-df.jsonl");
-    let list_raw = load_fixture("colima-list.jsonl");
-    let status_raw = load_fixture("colima-status.json");
-    let ctx_raw = load_fixture("docker-context-ls.jsonl");
-
-    let runner = MockRunner::new();
-    runner.set_run_handler(move |inv| {
-        if inv.arguments.first().map(String::as_str) == Some("list") {
-            return Ok(list_raw.clone());
-        }
-        if inv.arguments.first().map(String::as_str) == Some("status") {
-            return Ok(status_raw.clone());
-        }
-        if inv.arguments.starts_with(&["context".to_string(), "ls".to_string()]) {
-            return Ok(ctx_raw.clone());
-        }
-        if inv.arguments.iter().any(|a| a == "ps") {
-            return Ok(ps_raw.clone());
-        }
-        if inv.arguments.iter().any(|a| a == "stats") {
-            return Ok(stats_raw.clone());
-        }
-        if inv.arguments.iter().any(|a| a == "inspect") {
-            return Ok(inspect_raw.clone());
-        }
-        if inv.arguments.iter().any(|a| a == "images") {
-            return Ok(images_raw.clone());
-        }
-        if inv.arguments.iter().any(|a| a == "history") {
-            return Ok(history_raw.clone());
-        }
-        if inv.arguments.iter().any(|a| a == "df") {
-            return Ok(df_raw.clone());
-        }
-        Ok(String::new())
-    });
-
-    let locator = if missing_colima {
-        MockBinaryLocator::with_paths(None, None)
-    } else {
-        MockBinaryLocator::default_live()
-    };
-
-    let service = Arc::new(ColimaService::new(
-        runner.clone(),
-        locator.clone(),
-        dir.path().to_path_buf(),
-    ));
-    let profile_store = ProfileStore::new(service, locator, runner);
-    let container_store = ContainerStore::new(Duration::from_secs(60), None);
-    let image_store = ImageStore::new(Duration::from_secs(60), None);
-
-    let app = ColimaUiApp::with_stores(
-        profile_store,
-        container_store,
-        image_store,
-        settings,
-        false,
-    );
-    (app, dir)
-}
 
 fn run_frame(ctx: &egui::Context, size: egui::Vec2, f: impl FnMut(&mut egui::Ui)) {
     let input = RawInput {
@@ -159,7 +74,7 @@ fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
             ("text_primary on surface_inset", p.text_primary, p.surface_inset),
             ("text_secondary on surface_inset", p.text_secondary, p.surface_inset),
             ("text_muted on surface_inset", p.text_muted, p.surface_inset),
-            ("white on accent_button", egui::Color32::WHITE, p.accent_button),
+            ("on_accent on accent_button", p.on_accent, p.accent_button),
             ("white on destructive_button", egui::Color32::WHITE, p.destructive_button),
             ("console_title_text on console_bg", p.console_title_text, p.console_background),
             ("console_muted_text on console_bg", p.console_muted_text, p.console_background),
@@ -429,6 +344,31 @@ fn sukhumvit_is_primary_proportional_font_when_installed() {
     } else {
         assert!(!proportional.iter().any(|f| f == "sukhumvit"));
         assert!(fonts.families.contains_key(&colima_ui::core::theme::bold_family()));
+    }
+}
+
+#[test]
+fn every_ui_font_family_exists_and_maps_to_its_weight() {
+    use colima_ui::core::theme::{mono_semibold_family, Weight};
+    let fonts = colima_ui::core::theme::font_definitions();
+    // egui panics on text in an unregistered family, so each must exist even without the fonts.
+    for family in [
+        Weight::Medium.family(),
+        Weight::SemiBold.family(),
+        Weight::Bold.family(),
+        mono_semibold_family(),
+    ] {
+        assert!(!fonts.families[&family].is_empty(), "{family:?} has no fonts");
+    }
+    if std::path::Path::new("/System/Library/Fonts/Supplemental/SukhumvitSet.ttc").exists() {
+        let first = |w: Weight| fonts.families[&w.family()][0].clone();
+        assert_eq!(fonts.font_data[&first(Weight::Medium)].index, 3);
+        assert_eq!(fonts.font_data[&first(Weight::SemiBold)].index, 4);
+    }
+    if std::path::Path::new("/System/Library/Fonts/SFNSMono.ttf").exists() {
+        assert_eq!(fonts.families[&egui::FontFamily::Monospace][0], "sf-mono");
+        let semibold = &fonts.font_data[&fonts.families[&mono_semibold_family()][0]];
+        assert_ne!(semibold.tweak.coords, Default::default(), "SF Mono semibold must pin the wght axis");
     }
 }
 

@@ -22,9 +22,13 @@ fn main() {
     }
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1180.0, 760.0])
-        .with_min_inner_size([1080.0, 680.0])
-        .with_title("Colima UI");
+        .with_inner_size([1369.0, 1095.0]) // the design mockup's window
+        .with_min_inner_size([1280.0, 720.0]) // narrowest width the three-card overview rows fit
+        .with_title("Colima UI")
+        // The sidebar runs under the traffic lights, as in the design mockup.
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false);
 
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(Arc::new(icon));

@@ -1,18 +1,19 @@
 use std::sync::{Arc, Mutex};
 
-use egui::{Align, ComboBox, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Stroke, Ui, Vec2};
+use egui::{Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Sense, Ui, Vec2};
 
 use crate::core::format::format_bytes_binary;
 use crate::core::settings::AppSettings;
-use crate::core::theme::ColimaPalette;
+use crate::core::settings::AppearanceMode;
+use crate::core::theme::{mono_semibold_family, ColimaMetrics, ColimaPalette, Weight};
 use crate::models::container::Container;
 use crate::models::profile::ColimaProfile;
 use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, SidebarSelection};
 use crate::ui::components::heading_text;
 use crate::ui::components::{
-    brand_mark, colima_card, destructive_button_enabled, empty_state, icon_button, meta_chip,
-    notice_banner, primary_button, primary_button_enabled, profile_status_badge, secondary_button,
+    caption_text, colima_card, filled_icon_button, destructive_button_enabled, empty_state, icon_button, meta_chip,
+    notice_banner, paint_icon, primary_button, profile_status_badge, secondary_button,
     NoticeKind, UiIcon,
 };
 use crate::ui::onboarding::{render_onboarding, OnboardingUiState};
@@ -69,82 +70,64 @@ pub fn render_menubar_popover(
         return intent;
     }
 
-    // Header
+    // Header: the sidebar's brand block at popover scale.
     Frame::new()
-        .fill(palette.surface)
-        .inner_margin(Margin::symmetric(14, 10))
+        .inner_margin(Margin { left: 16, right: 16, top: 16, bottom: 4 })
         .show(ui, |ui| {
-            let left_w = (ui.available_width() - 96.0).max(120.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 0.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        brand_mark(ui, palette, 32.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(heading_text("Colima UI").size(14.5));
-                                if running_count > 0 {
-                                    meta_chip(
-                                        ui,
-                                        palette,
-                                        &format!("{running_count} active"),
-                                        true,
-                                        Some(palette.running_dot),
-                                    );
-                                }
-                            });
-                            let plural = if profiles.len() == 1 { "" } else { "s" };
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} VM{plural} · {}C · {} GB",
-                                    profiles.len(),
-                                    host.cpu_count,
-                                    host.memory_gb
-                                ))
-                                .monospace()
-                                .size(11.0)
-                                .color(palette.text_secondary),
+            ui.horizontal(|ui| {
+                let (mark, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                ui.painter().rect_filled(mark, CornerRadius::same(8), palette.accent_button);
+                paint_icon(ui.painter(), mark.shrink(5.0), UiIcon::Layers, palette.on_accent);
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.horizontal(|ui| {
+                        ui.label(heading_text("Colima UI").size(16.0).color(palette.text_primary));
+                        if running_count > 0 {
+                            meta_chip(
+                                ui,
+                                palette,
+                                &format!("{running_count} active"),
+                                false,
+                                Some(palette.running_dot),
                             );
-                        });
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    if icon_button(
-                        ui,
-                        palette,
-                        UiIcon::Refresh,
-                        "Refresh profiles",
-                        true,
-                        None,
-                    )
-                    .clicked()
-                    {
+                        }
+                    });
+                    let plural = if profiles.len() == 1 { "" } else { "s" };
+                    ui.label(
+                        RichText::new(format!(
+                            "{} VM{plural} · {}C · {} GB",
+                            profiles.len(),
+                            host.cpu_count,
+                            host.memory_gb
+                        ))
+                        .size(12.0)
+                        .family(mono_semibold_family())
+                        .color(palette.text_secondary),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    if icon_button(ui, palette, UiIcon::Refresh, "Refresh profiles", true, None).clicked() {
                         let store = Arc::clone(profile_store);
                         rt.spawn(async move { store.refresh(false).await });
                     }
-                    let mode_label = settings
-                        .lock()
-                        .expect("settings lock")
-                        .data
-                        .appearance_mode
-                        .label();
-                    if secondary_button(ui, palette, mode_label)
-                        .on_hover_text(format!("Appearance: {mode_label} (click to switch)"))
-                        .clicked()
-                    {
-                        let mut guard = settings.lock().expect("settings lock");
-                        let next = guard.data.appearance_mode.cycle_next();
-                        guard.set_appearance_mode(next);
+                    let mode = settings.lock().expect("settings lock").data.appearance_mode;
+                    let mode_icon = match mode {
+                        AppearanceMode::Dark => UiIcon::Moon,
+                        AppearanceMode::Light => UiIcon::Sun,
+                        AppearanceMode::System => UiIcon::Monitor,
+                    };
+                    let mode_tip = format!("Appearance: {} (click to switch)", mode.label());
+                    if icon_button(ui, palette, mode_icon, &mode_tip, true, None).clicked() {
+                        settings.lock().expect("settings lock").set_appearance_mode(mode.cycle_next());
                     }
                 });
             });
         });
 
-    ui.separator();
-
     if let Some(err) = last_error {
-        Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
             if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
                 profile_store.dismiss_error();
             }
@@ -155,10 +138,14 @@ pub fn render_menubar_popover(
     egui::Panel::bottom("menubar_popover_footer")
         .frame(
             Frame::new()
-                .fill(palette.surface)
-                .inner_margin(Margin::symmetric(12, 10)),
+                .fill(palette.canvas_background)
+                .inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 16 }),
         )
+        .show_separator_line(false)
         .show(ui, |ui| {
+            let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border);
+            ui.add_space(12.0);
             if !docker_contexts.is_empty() {
                 let current_name = docker_contexts
                     .iter()
@@ -167,27 +154,34 @@ pub fn render_menubar_popover(
                     .unwrap_or_default();
                 let mut selected = current_name.clone();
                 ui.horizontal(|ui| {
-                    ui.label(
+                    let label = ui.label(
                         RichText::new("Docker context")
-                            .size(11.5)
+                            .size(13.0)
+                            .family(Weight::Medium.family())
                             .color(palette.text_secondary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ComboBox::from_id_salt("popover_docker_context")
-                            .selected_text(&selected)
+                            .selected_text(RichText::new(&selected).monospace().size(13.0))
                             .width(160.0)
+                            .icon({
+                                let color = palette.text_secondary;
+                                move |ui, rect, _, _| paint_icon(ui.painter(), rect.expand(3.0), UiIcon::ChevronDown, color)
+                            })
                             .show_ui(ui, |ui| {
                                 for ctx in &docker_contexts {
                                     ui.selectable_value(&mut selected, ctx.name.clone(), &ctx.name);
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(label.id);
                     });
                 });
                 if selected != current_name && !selected.is_empty() {
                     let store = Arc::clone(profile_store);
                     rt.spawn(async move { store.select_docker_context(&selected).await });
                 }
-                ui.add_space(6.0);
+                ui.add_space(12.0);
             }
 
             ui.horizontal(|ui| {
@@ -207,7 +201,7 @@ pub fn render_menubar_popover(
 
     // Body
     ScrollArea::vertical().show(ui, |ui| {
-        Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 16 }).show(ui, |ui| {
             if profiles.is_empty() {
                 empty_state(
                     ui,
@@ -238,7 +232,7 @@ pub fn render_menubar_popover(
                     ) {
                         intent = next_intent;
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                 }
             }
         });
@@ -259,50 +253,27 @@ fn render_popover_profile_card(
     let mut intent = None;
     let is_in_flight = profile_store.state().is_in_flight(&profile.name);
 
-    colima_card(
-        ui,
-        palette,
-        12,
-        if profile.is_running() {
-            Some(palette.running_dot)
-        } else {
-            None
-        },
-        |ui| {
+    colima_card(ui, palette, 16, None, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if profile.is_running() {
-                        if destructive_button_enabled(ui, palette, "Stop", false, !is_in_flight)
-                            .clicked()
-                        {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    if is_in_flight {
+                        ui.spinner();
+                    } else if profile.is_running() {
+                        if filled_icon_button(ui, palette, UiIcon::Stop, "Stop profile").clicked() {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.stop(&pname).await });
                         }
-                        if icon_button(
-                            ui,
-                            palette,
-                            UiIcon::Refresh,
-                            "Restart profile",
-                            !is_in_flight,
-                            None,
-                        )
-                        .clicked()
-                        {
+                        if icon_button(ui, palette, UiIcon::Refresh, "Restart profile", true, None).clicked() {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.restart(&pname).await });
                         }
-                    } else if primary_button_enabled(ui, palette, "Start", !is_in_flight)
-                        .clicked()
-                    {
+                    } else if filled_icon_button(ui, palette, UiIcon::Play, "Start profile").clicked() {
                         let store = Arc::clone(profile_store);
                         let pname = profile.name.clone();
                         rt.spawn(async move { store.start(&pname).await });
-                    }
-
-                    if is_in_flight {
-                        ui.spinner();
                     }
 
                     let rem_w = ui.available_width().max(80.0);
@@ -310,9 +281,13 @@ fn render_popover_profile_card(
                         Vec2::new(rem_w, ui.available_height()),
                         Layout::left_to_right(Align::Center),
                         |ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&profile.name).strong().size(14.0),
+                                    RichText::new(&profile.name)
+                                        .size(16.0)
+                                        .family(Weight::SemiBold.family())
+                                        .color(palette.text_primary),
                                 )
                                 .truncate(),
                             )
@@ -323,87 +298,69 @@ fn render_popover_profile_card(
                 });
             });
 
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                let runtime = status
-                    .and_then(|s| s.runtime.as_deref())
-                    .or(profile.runtime.as_deref());
-                let raw_arch = status
-                    .and_then(|s| s.arch.as_deref())
-                    .or(profile.arch.as_deref());
-                let short_arch = raw_arch.map(|a| if a == "aarch64" { "arm64" } else { a });
-                if let (Some(rt_name), Some(arch)) = (runtime, short_arch) {
-                    meta_chip(ui, palette, &format!("{rt_name} · {arch}"), false, None);
-                } else if let Some(rt_name) = runtime {
-                    meta_chip(ui, palette, rt_name, false, None);
-                }
-
-                let cpus = status.and_then(|s| s.cpu).or(profile.cpus);
-                let mem = status
-                    .and_then(|s| s.memory)
-                    .or(profile.memory)
-                    .map(format_bytes_binary);
-                match (cpus, mem) {
-                    (Some(c), Some(m)) => meta_chip(ui, palette, &format!("{c}C · {m}"), false, None),
-                    (Some(c), None) => meta_chip(ui, palette, &format!("{c}C"), false, None),
-                    (None, Some(m)) => meta_chip(ui, palette, &m, false, None),
-                    (None, None) => {}
-                }
-
-                if let Some(disk) = status
-                    .and_then(|s| s.disk)
-                    .or(profile.disk)
-                    .map(format_bytes_binary)
-                {
-                    meta_chip(ui, palette, &disk, false, None);
-                }
-
-                if status
-                    .and_then(|s| s.kubernetes)
-                    .or(profile.kubernetes)
-                    == Some(true)
-                {
-                    meta_chip(ui, palette, "K8s", false, Some(palette.accent));
-                }
-            });
+            ui.add_space(10.0);
+            // The sidebar card's mono summary line; a label wraps where a row of chip frames would clip.
+            let runtime = status
+                .and_then(|s| s.runtime.as_deref())
+                .or(profile.runtime.as_deref());
+            let arch = status
+                .and_then(|s| s.arch.as_deref())
+                .or(profile.arch.as_deref())
+                .map(|a| if a == "aarch64" { "arm64" } else { a });
+            let cpus = status.and_then(|s| s.cpu).or(profile.cpus).map(|c| format!("{c}C"));
+            let mem = status.and_then(|s| s.memory).or(profile.memory).map(format_bytes_binary);
+            let disk = status.and_then(|s| s.disk).or(profile.disk).map(format_bytes_binary);
+            let k8s = status.and_then(|s| s.kubernetes).or(profile.kubernetes) == Some(true);
+            let summary = [runtime.map(str::to_string), arch.map(str::to_string), cpus, mem, disk, k8s.then(|| "K8s".to_string())]
+                .into_iter()
+                .flatten()
+                .map(|part| part.replace(' ', "\u{a0}")) // wrap between parts, never inside "100 GiB"
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !summary.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(summary).size(13.0).family(mono_semibold_family()).color(palette.text_secondary),
+                    )
+                    .wrap(),
+                );
+            }
 
             if profile.is_running() {
-                ui.add_space(8.0);
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("CONTAINERS")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.text_secondary),
-                    );
+                    ui.label(caption_text("CONTAINERS", palette.text_secondary).size(12.0));
                     meta_chip(
                         ui,
                         palette,
                         &format!("{} running", running_containers.len()),
-                        true,
+                        false,
                         None,
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.link("Show all ›").clicked() {
+                        if ui
+                            .link(RichText::new("Show all ›").size(13.0).family(Weight::Medium.family()))
+                            .clicked()
+                        {
                             profile_store.state().sidebar_selection =
                                 Some(SidebarSelection::Containers(profile.name.clone()));
                             intent = Some(PopoverIntent::OpenContainers(profile.name.clone()));
                         }
                     });
                 });
+                ui.add_space(8.0);
 
                 if running_containers.is_empty() {
                     ui.label(
                         RichText::new("No running containers")
-                            .size(11.5)
+                            .size(13.0)
                             .color(palette.text_muted),
                     );
                 } else {
                     Frame::new()
                         .fill(palette.surface_inset)
-                        .stroke(Stroke::new(1.0, palette.border))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(Margin::same(6))
+                        .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+                        .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             for container in running_containers.iter().take(5) {
                                 let is_stopping = profile_store
@@ -413,12 +370,13 @@ fn render_popover_profile_card(
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if is_stopping {
                                             ui.spinner();
-                                        } else if destructive_button_enabled(
+                                        } else if icon_button(
                                             ui,
                                             palette,
-                                            "Stop",
-                                            false,
+                                            UiIcon::Stop,
+                                            &format!("Stop {}", container.display_name()),
                                             true,
+                                            Some(palette.destructive),
                                         )
                                         .clicked()
                                         {
@@ -462,8 +420,9 @@ fn render_popover_profile_card(
                                                 ui.add(
                                                     egui::Label::new(
                                                         RichText::new(container.display_name())
-                                                            .strong()
-                                                            .size(12.0),
+                                                            .size(13.0)
+                                                            .family(Weight::Medium.family())
+                                                            .color(palette.text_primary),
                                                     )
                                                     .truncate(),
                                                 )
@@ -476,8 +435,8 @@ fn render_popover_profile_card(
                         });
                 }
             }
-        },
-    );
+    });
 
     intent
 }
+
