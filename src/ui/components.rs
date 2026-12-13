@@ -253,6 +253,18 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: UiIcon, color: Colo
     }
 }
 
+/// Visible keyboard-focus ring (accent, outside the control) so Tab navigation is trackable.
+pub fn paint_focus_ring(ui: &Ui, palette: &ColimaPalette, rect: Rect, resp: &Response, radius: u8) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            CornerRadius::same(radius + 2),
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+}
+
 pub fn icon_button(
     ui: &mut Ui,
     palette: &ColimaPalette,
@@ -291,6 +303,8 @@ pub fn icon_button(
         egui::StrokeKind::Inside,
     );
     paint_icon(painter, rect, icon, fg);
+    paint_focus_ring(ui, palette, rect, &resp, ColimaMetrics::CONTROL_RADIUS);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip));
 
     if enabled && resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -580,6 +594,8 @@ pub fn launchpad_tile(
         Vec2::splat(22.0),
     );
     paint_icon(painter, icon_rect, icon, icon_tint);
+    paint_focus_ring(ui, palette, rect, &resp, ColimaMetrics::CONTROL_RADIUS);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, title));
 
     let text_rect = Rect::from_min_max(
         Pos2::new(icon_rect.right() + 8.0, rect.top() + 8.0),

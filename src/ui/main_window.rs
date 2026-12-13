@@ -12,6 +12,7 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
+use crate::ui::components::paint_focus_ring;
 use crate::ui::components::{
     brand_mark, empty_state, icon_button, meta_chip, notice_banner, primary_button,
     secondary_button, NoticeKind, UiIcon,
@@ -140,7 +141,7 @@ pub fn render_main_window(
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("VIRTUAL MACHINES")
-                        .size(10.5)
+                        .size(11.0)
                         .strong()
                         .color(palette.text_secondary),
                 );
@@ -609,6 +610,9 @@ fn sidebar_nav_row(
             egui::StrokeKind::Inside,
         );
     }
+
+    paint_focus_ring(ui, palette, rect, &resp, 7);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_selected, title));
 
     let inner_rect = rect.shrink2(Vec2::new(8.0, 2.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {

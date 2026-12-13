@@ -21,6 +21,7 @@ use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
 use crate::ui::components::heading_text;
+use crate::ui::components::paint_focus_ring;
 use crate::ui::components::{
     brand_mark, colima_card, command_preview_box, destructive_button_enabled, meta_chip,
     notice_banner, primary_button, primary_button_enabled, secondary_button, segmented_control,
@@ -152,7 +153,7 @@ pub fn render_active_modal(
         .fixed_pos(screen.min)
         .constrain(false)
         .show(ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::CLICK); // not FOCUSABLE: the backdrop must not take a Tab stop
             ui.painter().rect_filled(rect, 0.0, palette.scrim);
             if resp.clicked() {
                 scrim_clicked = true;
@@ -400,7 +401,7 @@ pub fn render_new_profile_sheet(
     ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
         ui.label(
             RichText::new("QUICK PRESETS")
-                .size(10.5)
+                .size(11.0)
                 .strong()
                 .color(palette.text_secondary),
         );
@@ -466,6 +467,10 @@ pub fn render_new_profile_sheet(
                     stroke,
                     egui::StrokeKind::Inside,
                 );
+                paint_focus_ring(&cols[idx], palette, rect, &resp, ColimaMetrics::CONTROL_RADIUS);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, format!("{title} preset: {sub}"))
+                });
                 painter.text(
                     egui::Pos2::new(rect.left() + 10.0, rect.center().y - 8.0),
                     egui::Align2::LEFT_CENTER,
@@ -614,7 +619,7 @@ pub fn render_new_profile_sheet(
     ui.separator();
     ui.label(
         RichText::new("COMMAND PREVIEW")
-            .size(10.5)
+            .size(11.0)
             .strong()
             .color(palette.text_secondary),
     );
@@ -847,7 +852,7 @@ pub fn render_run_container_sheet(
     ui.separator();
     ui.label(
         RichText::new("COMMAND PREVIEW")
-            .size(10.5)
+            .size(11.0)
             .strong()
             .color(palette.text_secondary),
     );

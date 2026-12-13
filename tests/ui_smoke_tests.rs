@@ -431,3 +431,29 @@ fn sukhumvit_is_primary_proportional_font_when_installed() {
         assert!(fonts.families.contains_key(&colima_ui::core::theme::bold_family()));
     }
 }
+
+#[test]
+fn custom_controls_expose_screen_reader_labels() {
+    use colima_ui::ui::components::{icon_button, launchpad_tile, UiIcon};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let palette = ColimaPalette::light();
+    let input = RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        icon_button(ui, &palette, UiIcon::Refresh, "Refresh profiles", true, None);
+        launchpad_tile(ui, &palette, UiIcon::Settings, "Open Shell", "Terminal SSH", true, None);
+    });
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.take().expect("accesskit tree");
+    let button_labels: Vec<String> = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect();
+    assert!(button_labels.contains(&"Refresh profiles".to_string()), "{button_labels:?}");
+    assert!(button_labels.contains(&"Open Shell".to_string()), "{button_labels:?}");
+}

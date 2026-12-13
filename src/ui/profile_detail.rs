@@ -477,7 +477,7 @@ fn render_overview_tab(
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new("SHELL EXPORT")
-                                .size(10.0)
+                                .size(11.0)
                                 .strong()
                                 .color(palette.text_secondary),
                         );
@@ -558,7 +558,7 @@ fn hardware_tile(ui: &mut Ui, palette: &ColimaPalette, title: &str, value: &str)
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new(title)
-                    .size(10.0)
+                    .size(11.0)
                     .strong()
                     .color(palette.text_secondary),
             );
@@ -581,7 +581,7 @@ fn endpoint_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str) 
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(label)
-                        .size(10.0)
+                        .size(11.0)
                         .strong()
                         .color(palette.text_secondary),
                 );

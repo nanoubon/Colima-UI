@@ -372,7 +372,7 @@ fn render_popover_profile_card(
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("CONTAINERS")
-                            .size(10.5)
+                            .size(11.0)
                             .strong()
                             .color(palette.text_secondary),
                     );
