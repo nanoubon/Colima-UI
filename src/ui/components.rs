@@ -556,6 +556,9 @@ pub fn copy_button(
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
+    let preview: String = text_to_copy.chars().take(80).collect();
+    let ellipsis = if text_to_copy.chars().count() > 80 { "…" } else { "" };
+    let resp = resp.on_hover_text(format!("Copies: {preview}{ellipsis}"));
     if resp.clicked() {
         ui.ctx().copy_text(text_to_copy.to_string());
         ui.ctx().data_mut(|d| d.insert_temp(id, now));

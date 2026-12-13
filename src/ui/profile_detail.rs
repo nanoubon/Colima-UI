@@ -11,7 +11,7 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
 use crate::ui::components::heading_text;
 use crate::ui::components::{
-    caption_text, colima_card, command_preview_box, console_line_text, copy_button, destructive_button_enabled,
+    caption_text, colima_card, console_line_text, copy_button, destructive_button_enabled,
     launchpad_tile, meta_chip, primary_icon_button, profile_status_badge, resource_gauge_card, secondary_button_enabled,
     section_header, segmented_control, status_pill, StatBadge, UiIcon, BUTTON_HEIGHT, CONSOLE_DOTS,
     TILE_HEIGHT, notice_banner, primary_button_enabled, NoticeKind,
@@ -339,26 +339,28 @@ fn render_overview_tab(
                 });
 
                 overview_card(&mut cols[1], palette, "Sockets & CLI Endpoints", |ui| {
-                    endpoint_row(ui, palette, "DOCKER CONTEXT", &profile.docker_context_name(), true);
+                    let context_name = profile.docker_context_name();
+                    endpoint_row(ui, palette, "DOCKER CONTEXT", &context_name, Some(&context_name));
                     ui.add_space(18.0);
-                    endpoint_row(ui, palette, "DOCKER SOCKET", &socket_path, false);
+                    // Copy gives the shell export that points docker at this socket.
+                    let docker_host = status
+                        .and_then(|s| s.docker_socket.as_deref())
+                        .filter(|s| !s.is_empty())
+                        .map(|_| format!("export DOCKER_HOST=\"unix://{}\"", expand_home(&socket_path)));
+                    endpoint_row(ui, palette, "DOCKER SOCKET", &socket_path, docker_host.as_deref());
                     if let Some(addr) = status
                         .and_then(|s| s.address.as_deref())
                         .or(profile.address.as_deref())
                         && !addr.is_empty()
                     {
                         ui.add_space(18.0);
-                        endpoint_row(ui, palette, "VM IP ADDRESS", addr, true);
+                        endpoint_row(ui, palette, "VM IP ADDRESS", addr, Some(addr));
                     }
                     if let Some(csock) = status.and_then(|s| s.containerd_socket.as_deref())
                         && !csock.is_empty()
                     {
                         ui.add_space(18.0);
-                        endpoint_row(ui, palette, "CONTAINERD SOCKET", &display_socket_path(csock), false);
-                    }
-                    if status.and_then(|s| s.docker_socket.as_deref()).is_some_and(|s| !s.is_empty()) {
-                        ui.add_space(18.0);
-                        command_preview_box(ui, palette, &format!("export DOCKER_HOST=\"unix://{}\"", expand_home(&socket_path)));
+                        endpoint_row(ui, palette, "CONTAINERD SOCKET", &display_socket_path(csock), None);
                     }
                 });
 
@@ -462,13 +464,33 @@ fn render_overview_tab(
 /// White overview card with a Medium 17pt title; min height matches the mockup row.
 fn overview_card(ui: &mut Ui, palette: &ColimaPalette, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     colima_card(ui, palette, 26, None, |ui| {
-        ui.set_min_size(Vec2::new(ui.available_width(), 326.0 - 52.0));
+        ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.spacing_mut().interact_size.y = 0.0;
+        let top = ui.cursor().min.y;
         section_header(ui, palette, title, |_| {});
         ui.add_space(17.0);
         add_contents(ui);
+        // All cards in the row share the tallest card's height (mockup: 326 with padding).
+        let natural = ui.cursor().min.y - top;
+        let target = shared_row_height(ui.ctx(), natural).max(326.0 - 52.0);
+        ui.add_space((target - natural).max(0.0));
     });
+}
+
+/// Tallest natural content height among the overview cards, as of the previous frame.
+/// Measured per frame so the row also shrinks when a card loses content.
+fn shared_row_height(ctx: &egui::Context, natural: f32) -> f32 {
+    let id = egui::Id::unique("overview_card_row_height");
+    let frame = ctx.cumulative_frame_nr();
+    let (seen_frame, this_max, last_max) = ctx.data(|d| d.get_temp::<(u64, f32, f32)>(id)).unwrap_or((frame, 0.0, 0.0));
+    let (this_max, last_max) = if seen_frame == frame { (this_max, last_max) } else { (0.0, this_max) };
+    let this_max = this_max.max(natural);
+    ctx.data_mut(|d| d.insert_temp(id, (frame, this_max, last_max)));
+    if natural > last_max + 0.5 {
+        ctx.request_discard("overview cards grew; equalize their heights");
+    }
+    last_max.max(natural)
 }
 
 /// Two equal tiles with the mockup's 14px gap.
@@ -532,7 +554,7 @@ fn hardware_tile(ui: &mut Ui, palette: &ColimaPalette, title: &str, value: &str,
     });
 }
 
-fn endpoint_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str, copyable: bool) {
+fn endpoint_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str, copy: Option<&str>) {
     Frame::new()
         .fill(palette.surface_inset)
         .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
@@ -542,18 +564,22 @@ fn endpoint_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str, 
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 7.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
+                    if copy.is_some() {
+                        // Leave room for the Copy button so long values wrap instead of running under it.
+                        ui.set_max_width(ui.available_width() - 62.0);
+                    }
                     tile_caption(ui, label, palette);
-                    // The copyable value is the one users act on, so the mockup emphasizes it.
-                    let value_text = if copyable {
+                    // A value copied as shown is the one users act on, so the mockup emphasizes it.
+                    let value_text = if copy == Some(value) {
                         RichText::new(value).size(14.0).family(mono_semibold_family())
                     } else {
                         RichText::new(value).monospace().size(13.0)
                     };
                     ui.add(egui::Label::new(value_text.color(palette.text_primary)).wrap());
                 });
-                if copyable {
+                if let Some(text) = copy {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        copy_button(ui, palette, ("endpoint_copy", label, value), "Copy", value);
+                        copy_button(ui, palette, ("endpoint_copy", label, value), "Copy", text);
                     });
                 }
             });

@@ -587,7 +587,8 @@ fn hardware_summary(profile: &ColimaProfile) -> String {
     if let Some(ref arch) = profile.arch {
         parts.push(arch.clone());
     }
-    parts.join(" · ")
+    // Keep each value whole and wrap before a separator, never after it.
+    parts.iter().map(|p| p.replace(' ', "\u{a0}")).collect::<Vec<_>>().join(" ·\u{a0}")
 }
 
 fn ensure_valid_selection(profile_store: &Arc<ProfileStore>) {
