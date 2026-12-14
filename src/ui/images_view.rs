@@ -10,12 +10,12 @@ use crate::models::container::RunContainerConfig;
 use crate::models::image::{DockerImage, DockerVolume, PullProgress};
 use crate::models::profile::ColimaProfile;
 use crate::stores::container_store::ContainerStore;
-use crate::stores::image_store::ImageStore;
+use crate::stores::image_store::{ImageStore, UsageFilter};
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
     caption_text, colima_card, copy_button, destructive_button_enabled, empty_state, heading_text,
     launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled,
-    secondary_button, section_header, status_pill, NoticeKind, UiIcon, BUTTON_HEIGHT,
+    secondary_button, secondary_button_enabled, section_header, segmented_control, status_pill, NoticeKind, UiIcon, BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{
     ActiveModal, DestructiveActionKind, DestructiveConfirmation, ImageInspectSheetState,
@@ -123,6 +123,12 @@ pub fn render_images_view(
         images,
         filtered_images,
         volumes,
+        filtered_volumes,
+        image_filter,
+        volume_filter,
+        mut volume_search_text,
+        selected_image_refs,
+        selected_volume_names,
         disk_usage,
         total_disk_summary,
         capabilities,
@@ -141,6 +147,12 @@ pub fn render_images_view(
             st.images.clone(),
             st.filtered_images(),
             st.volumes.clone(),
+            st.filtered_volumes(),
+            st.image_filter,
+            st.volume_filter,
+            st.volume_search_text.clone(),
+            st.visible_selected_image_refs(),
+            st.visible_selected_volume_names(),
             st.disk_usage.clone(),
             st.total_disk_summary(),
             st.capabilities,
@@ -395,21 +407,64 @@ pub fn render_images_view(
                             ui.add_space(14.0);
                         }
                     }
-                } else if filtered_images.is_empty() {
+                } else {
+                    let visible_refs: Vec<String> =
+                        filtered_images.iter().map(|i| i.removal_reference()).collect();
+                    let mut filter_mut = image_filter;
+                    let mut bulk = None;
+                    list_toolbar(
+                        ui,
+                        palette,
+                        &mut filter_mut,
+                        true,
+                        &visible_refs,
+                        &selected_image_refs,
+                        |sel| image_store.state().selected_image_refs = sel,
+                        &mut bulk,
+                    );
+                    if filter_mut != image_filter {
+                        image_store.state().image_filter = filter_mut;
+                    }
+                    if bulk == Some(true) {
+                        let count = selected_image_refs.len();
+                        let in_use = images
+                            .iter()
+                            .filter(|i| i.in_use && selected_image_refs.contains(&i.removal_reference()))
+                            .count();
+                        let mut message = format!(
+                            "{count} selected image(s) will be removed from local storage on profile '{}'.",
+                            profile.name
+                        );
+                        if in_use > 0 {
+                            message.push_str(&format!(
+                                " {in_use} of them are used by containers and will not be force-removed; they stay selected and an error is shown if removal fails."
+                            ));
+                        }
+                        *active_modal = Some(ActiveModal::ConfirmDestructive(bulk_confirmation(
+                            format!("Remove {count} selected image(s)?"),
+                            message,
+                            count,
+                            &profile.name,
+                            DestructiveActionKind::BulkRemoveSelectedImages,
+                        )));
+                    }
+                    if filtered_images.is_empty() {
                     empty_state(
                         ui,
                         palette,
                         "SRC",
                         "No matching images",
-                        &format!("No images match '{}'.", image_store.state().search_text),
+                        &format!("No images match the current filter '{}'.", image_store.state().search_text),
                         palette.stopped_dot,
                         |ui| {
-                            if secondary_button(ui, palette, "Clear search").clicked() {
-                                image_store.state().search_text.clear();
+                            if secondary_button(ui, palette, "Clear filters").clicked() {
+                                let mut st = image_store.state();
+                                st.search_text.clear();
+                                st.image_filter = UsageFilter::All;
                             }
                         },
                     );
-                } else {
+                    } else {
                     for (idx, image) in filtered_images.iter().enumerate() {
                         if idx > 0 {
                             ui.separator();
@@ -422,25 +477,97 @@ pub fn render_images_view(
                             profile,
                             image,
                             is_in_flight,
+                            selected_image_refs.contains(&image.removal_reference()),
                             &run_context_name,
                             image_store,
                             active_modal,
                             rt,
                         );
                     }
+                    }
                 }
             });
 
             if !volumes.is_empty() {
                 ui.add_space(26.0);
-                page_card(ui, palette, &format!("Volumes ({})", volumes.len()), |_| {}, |ui| {
-                    for (idx, vol) in volumes.iter().enumerate() {
+                page_card(ui, palette, &format!("Volumes ({})", volumes.len()), |ui| {
+                    let search_w = (ui.available_width() - 16.0).clamp(120.0, 240.0);
+                    if ui
+                        .add(
+                            TextEdit::singleline(&mut volume_search_text)
+                                .hint_text("Filter volumes…")
+                                .desired_width(search_w)
+                                .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
+                                .align(Align2::LEFT_CENTER),
+                        )
+                        .changed()
+                    {
+                        image_store.state().volume_search_text = volume_search_text.clone();
+                    }
+                }, |ui| {
+                    let visible_names: Vec<String> =
+                        filtered_volumes.iter().map(|v| v.name.clone()).collect();
+                    let mut filter_mut = volume_filter;
+                    let mut bulk = None;
+                    list_toolbar(
+                        ui,
+                        palette,
+                        &mut filter_mut,
+                        capabilities.supports_volume_in_use,
+                        &visible_names,
+                        &selected_volume_names,
+                        |sel| image_store.state().selected_volume_names = sel,
+                        &mut bulk,
+                    );
+                    if filter_mut != volume_filter {
+                        image_store.state().volume_filter = filter_mut;
+                    }
+                    if bulk == Some(true) {
+                        let count = selected_volume_names.len();
+                        *active_modal = Some(ActiveModal::ConfirmDestructive(bulk_confirmation(
+                            format!("Remove {count} selected volume(s)?"),
+                            format!(
+                                "All data stored in the {count} selected volume(s) on profile '{}' will be permanently deleted. Volumes still used by a container cannot be removed; they stay selected and an error is shown.",
+                                profile.name
+                            ),
+                            count,
+                            &profile.name,
+                            DestructiveActionKind::BulkRemoveSelectedVolumes,
+                        )));
+                    }
+                    if filtered_volumes.is_empty() {
+                        empty_state(
+                            ui,
+                            palette,
+                            "SRC",
+                            "No matching volumes",
+                            "No volumes match the current filter.",
+                            palette.stopped_dot,
+                            |ui| {
+                                if secondary_button(ui, palette, "Clear filters").clicked() {
+                                    let mut st = image_store.state();
+                                    st.volume_search_text.clear();
+                                    st.volume_filter = UsageFilter::All;
+                                }
+                            },
+                        );
+                    }
+                    for (idx, vol) in filtered_volumes.iter().enumerate() {
                         if idx > 0 {
                             ui.separator();
                         }
                         let vol_in_flight =
                             in_flight_ids.contains(&ImageStore::volume_in_flight_key(&vol.name));
-                        render_volume_row(ui, palette, profile, vol, vol_in_flight, active_modal);
+                        render_volume_row(
+                            ui,
+                            palette,
+                            profile,
+                            vol,
+                            vol_in_flight,
+                            selected_volume_names.contains(&vol.name),
+                            image_store,
+                            active_modal,
+                        );
                     }
                 });
             }
@@ -533,6 +660,7 @@ fn render_image_row(
     profile: &ColimaProfile,
     image: &DockerImage,
     is_in_flight: bool,
+    is_selected: bool,
     run_context_name: &Option<String>,
     image_store: &Arc<ImageStore>,
     active_modal: &mut Option<ActiveModal>,
@@ -542,6 +670,15 @@ fn render_image_row(
         .inner_margin(Margin::symmetric(0, 12))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                let key = image.removal_reference();
+                selection_checkbox(ui, &image.display_reference(), is_selected, |checked| {
+                    let mut st = image_store.state();
+                    if checked {
+                        st.selected_image_refs.insert(key.clone());
+                    } else {
+                        st.selected_image_refs.remove(&key);
+                    }
+                });
                 // Two text lines (chip row + mono meta) are taller than the buttons.
                 ui.set_min_height(48.0);
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -685,12 +822,22 @@ fn render_volume_row(
     profile: &ColimaProfile,
     vol: &DockerVolume,
     is_in_flight: bool,
+    is_selected: bool,
+    image_store: &Arc<ImageStore>,
     active_modal: &mut Option<ActiveModal>,
 ) {
     Frame::new()
         .inner_margin(Margin::symmetric(0, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                selection_checkbox(ui, &vol.name, is_selected, |checked| {
+                    let mut st = image_store.state();
+                    if checked {
+                        st.selected_volume_names.insert(vol.name.clone());
+                    } else {
+                        st.selected_volume_names.remove(&vol.name);
+                    }
+                });
                 ui.set_min_height(BUTTON_HEIGHT);
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -747,4 +894,83 @@ fn render_volume_row(
                 });
             });
         });
+}
+
+fn selection_checkbox(ui: &mut Ui, name: &str, selected: bool, on_change: impl FnOnce(bool)) {
+    let mut checked = selected;
+    let label = format!("Select {name}");
+    let check = ui.checkbox(&mut checked, "").on_hover_text(&label);
+    check.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, &label));
+    if check.changed() {
+        on_change(checked);
+    }
+}
+
+/// Bulk deletes ask for a plain confirmation, or the profile name when more than 5 items are selected.
+fn bulk_confirmation(
+    title: String,
+    message: String,
+    count: usize,
+    profile_name: &str,
+    action: DestructiveActionKind,
+) -> DestructiveConfirmation {
+    let label = format!("Remove {count}");
+    if count > 5 {
+        DestructiveConfirmation::strong(
+            title,
+            format!("{message} Removing more than 5 items requires typing the profile name '{profile_name}'."),
+            profile_name.to_string(),
+            label,
+            action,
+        )
+    } else {
+        DestructiveConfirmation::standard(title, message, label, action)
+    }
+}
+
+/// Usage filter, select-all toggle and "Remove (N)" button above a list.
+/// Sets `bulk_clicked` to `Some(true)` when the bulk remove button is pressed.
+#[allow(clippy::too_many_arguments)]
+fn list_toolbar(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    filter: &mut UsageFilter,
+    show_usage_filter: bool,
+    visible_keys: &[String],
+    selected: &std::collections::HashSet<String>,
+    set_selected: impl FnOnce(std::collections::HashSet<String>),
+    bulk_clicked: &mut Option<bool>,
+) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(BUTTON_HEIGHT);
+        ui.spacing_mut().item_spacing.x = 10.0;
+        if show_usage_filter {
+            segmented_control(ui, palette, &UsageFilter::ALL, filter, |f| f.label());
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+            if !selected.is_empty() {
+                let label = format!("Remove ({})", selected.len());
+                if destructive_button_enabled(ui, palette, &label, true, true).clicked() {
+                    *bulk_clicked = Some(true);
+                }
+            }
+            if !visible_keys.is_empty() {
+                let all_selected = visible_keys.iter().all(|k| selected.contains(k));
+                let label = if all_selected { "Deselect all" } else { "Select all" };
+                if secondary_button_enabled(ui, palette, label, true).clicked() {
+                    let mut next = selected.clone();
+                    if all_selected {
+                        for k in visible_keys {
+                            next.remove(k);
+                        }
+                    } else {
+                        next.extend(visible_keys.iter().cloned());
+                    }
+                    set_selected(next);
+                }
+            }
+        });
+    });
+    ui.add_space(12.0);
 }

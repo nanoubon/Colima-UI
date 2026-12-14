@@ -12,7 +12,7 @@ use colima_ui::models::image::{
     DockerImage, DockerVolume, ImageHistoryLayer, ImageInspectInfo, SystemDiskUsage,
 };
 use colima_ui::services::container_engine::{ContainerEngine, ContainerEngineCapabilities};
-use colima_ui::stores::image_store::ImageStore;
+use colima_ui::stores::image_store::{ImageStore, UsageFilter};
 
 struct StubImageEngine {
     capabilities: ContainerEngineCapabilities,
@@ -26,6 +26,7 @@ struct StubImageEngine {
     pull_delay: Mutex<Option<Duration>>,
     list_error: Mutex<Option<CommandError>>,
     action_error: Mutex<Option<CommandError>>,
+    failing_removals: Mutex<HashSet<String>>,
     remove_delay: Mutex<Option<Duration>>,
     prune_notice: Mutex<String>,
 
@@ -52,6 +53,7 @@ impl StubImageEngine {
             pull_delay: Mutex::new(None),
             list_error: Mutex::new(None),
             action_error: Mutex::new(None),
+            failing_removals: Mutex::new(HashSet::new()),
             remove_delay: Mutex::new(None),
             prune_notice: Mutex::new("Total reclaimed space: 42MB".to_string()),
             list_call_count: Mutex::new(0),
@@ -160,6 +162,13 @@ impl ContainerEngine for StubImageEngine {
         if let Some(d) = delay {
             tokio::time::sleep(d).await;
         }
+        if self.failing_removals.lock().unwrap().contains(id) {
+            return Err(CommandError::Failed {
+                command: "rmi".to_string(),
+                exit_code: 1,
+                stderr: format!("{id} is in use"),
+            });
+        }
         if let Some(err) = self.action_error.lock().unwrap().clone() {
             return Err(err);
         }
@@ -226,6 +235,13 @@ impl ContainerEngine for StubImageEngine {
             .push(name.to_string());
         if let Some(err) = self.action_error.lock().unwrap().clone() {
             return Err(err);
+        }
+        if self.failing_removals.lock().unwrap().contains(name) {
+            return Err(CommandError::Failed {
+                command: "volume rm".to_string(),
+                exit_code: 1,
+                stderr: format!("{name} is in use"),
+            });
         }
         self.volumes.lock().unwrap().retain(|v| v.name != name);
         Ok(())
@@ -516,4 +532,153 @@ async fn loads_inspect_history_prunes_runs_container_and_hides_df_on_nerdctl() {
             .as_deref()
             .is_some_and(|m| m.contains("socket closed"))
     );
+}
+
+#[tokio::test]
+async fn filters_images_by_search_and_usage() {
+    let engine = StubImageEngine::new(ContainerEngineCapabilities::docker(), "colima");
+    *engine.images.lock().unwrap() = vec![
+        DockerImage::new("sha256:aaa111222333", "nginx", "latest", "42MB", "2 days ago"),
+        DockerImage::new("sha256:bbb111222333", "postgres", "16-alpine", "238MB", "3 weeks ago"),
+    ];
+    let store = ImageStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine));
+    store.refresh(HashSet::from(["nginx:latest".to_string()]), false).await;
+
+    let mut st = store.state();
+    assert_eq!(st.filtered_images().len(), 2);
+    st.image_filter = UsageFilter::InUse;
+    assert_eq!(st.filtered_images().len(), 1);
+    assert_eq!(st.filtered_images()[0].repository, "nginx");
+    st.image_filter = UsageFilter::Unused;
+    assert_eq!(st.filtered_images()[0].repository, "postgres");
+    st.search_text = "ngi".to_string();
+    assert!(st.filtered_images().is_empty());
+}
+
+#[tokio::test]
+async fn filters_volumes_by_name_driver_and_usage() {
+    let engine = StubImageEngine::new(ContainerEngineCapabilities::docker(), "colima");
+    *engine.volumes.lock().unwrap() = vec![
+        DockerVolume::new("pgdata", "local", true),
+        DockerVolume::new("cache", "local", false),
+    ];
+    let store = ImageStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine));
+    store.refresh(HashSet::new(), false).await;
+
+    let mut st = store.state();
+    assert_eq!(st.filtered_volumes().len(), 2);
+    st.volume_search_text = "PG".to_string();
+    assert_eq!(st.filtered_volumes().len(), 1);
+    st.volume_search_text.clear();
+    st.volume_filter = UsageFilter::Unused;
+    assert_eq!(st.filtered_volumes()[0].name, "cache");
+    st.volume_filter = UsageFilter::InUse;
+    assert_eq!(st.filtered_volumes()[0].name, "pgdata");
+    st.volume_search_text = "local".to_string();
+    assert_eq!(st.filtered_volumes().len(), 1);
+}
+
+#[tokio::test]
+async fn bulk_removes_selected_images_and_keeps_failures_selected() {
+    let engine = StubImageEngine::new(ContainerEngineCapabilities::docker(), "colima");
+    *engine.images.lock().unwrap() = vec![
+        DockerImage::new("sha256:aaa111222333", "nginx", "latest", "42MB", "2 days ago"),
+        DockerImage::new("sha256:bbb111222333", "postgres", "16-alpine", "238MB", "3 weeks ago"),
+        DockerImage::new("sha256:ccc111222333", "redis", "7-alpine", "35MB", "1 week ago"),
+    ];
+    engine
+        .failing_removals
+        .lock()
+        .unwrap()
+        .insert("postgres:16-alpine".to_string());
+    let store = ImageStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine.clone()));
+    store.refresh(HashSet::new(), false).await;
+    {
+        let mut st = store.state();
+        st.selected_image_refs.insert("nginx:latest".to_string());
+        st.selected_image_refs.insert("postgres:16-alpine".to_string());
+        st.selected_image_refs.insert("gone:1".to_string());
+    }
+    store.remove_selected_images().await;
+
+    let calls = engine.remove_calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.contains(&("nginx:latest".to_string(), false)));
+    assert!(calls.contains(&("postgres:16-alpine".to_string(), false)));
+    let st = store.state();
+    assert_eq!(
+        st.selected_image_refs,
+        HashSet::from(["postgres:16-alpine".to_string()])
+    );
+    let err = st.last_error.clone().unwrap();
+    assert!(err.contains("postgres:16-alpine"), "{err}");
+    assert!(!err.contains("nginx"), "{err}");
+    assert!(st.in_flight_ids.is_empty());
+}
+
+#[tokio::test]
+async fn bulk_removes_selected_volumes_and_keeps_failures_selected() {
+    let engine = StubImageEngine::new(ContainerEngineCapabilities::docker(), "colima");
+    *engine.volumes.lock().unwrap() = vec![
+        DockerVolume::new("pgdata", "local", true),
+        DockerVolume::new("cache", "local", false),
+        DockerVolume::new("logs", "local", false),
+    ];
+    engine.failing_removals.lock().unwrap().insert("pgdata".to_string());
+    let store = ImageStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine.clone()));
+    store.refresh(HashSet::new(), false).await;
+    {
+        let mut st = store.state();
+        st.selected_volume_names.insert("pgdata".to_string());
+        st.selected_volume_names.insert("cache".to_string());
+    }
+    store.remove_selected_volumes().await;
+
+    let mut calls = engine.remove_volume_calls.lock().unwrap().clone();
+    calls.sort();
+    assert_eq!(calls, vec!["cache", "pgdata"]);
+    let st = store.state();
+    assert_eq!(st.selected_volume_names, HashSet::from(["pgdata".to_string()]));
+    assert!(st.last_error.clone().unwrap().contains("pgdata"));
+    let names: Vec<_> = st.volumes.iter().map(|v| v.name.clone()).collect();
+    assert_eq!(names, vec!["pgdata", "logs"]);
+    assert!(st.in_flight_ids.is_empty());
+}
+#[tokio::test]
+async fn bulk_remove_ignores_selected_items_hidden_by_filter() {
+    let engine = StubImageEngine::new(ContainerEngineCapabilities::docker(), "colima");
+    *engine.volumes.lock().unwrap() = vec![
+        DockerVolume::new("pgdata", "local", false),
+        DockerVolume::new("cache", "local", false),
+    ];
+    *engine.images.lock().unwrap() = vec![
+        DockerImage::new("sha256:aaa111222333", "nginx", "latest", "42MB", "2 days ago"),
+        DockerImage::new("sha256:bbb111222333", "redis", "7-alpine", "35MB", "1 week ago"),
+    ];
+    let store = ImageStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine.clone()));
+    store.refresh(HashSet::new(), false).await;
+    {
+        let mut st = store.state();
+        st.selected_volume_names.insert("pgdata".to_string());
+        st.selected_volume_names.insert("cache".to_string());
+        st.volume_search_text = "cache".to_string();
+        st.selected_image_refs.insert("nginx:latest".to_string());
+        st.selected_image_refs.insert("redis:7-alpine".to_string());
+        st.search_text = "redis".to_string();
+        assert_eq!(st.visible_selected_volume_names().len(), 1);
+        assert_eq!(st.visible_selected_image_refs().len(), 1);
+    }
+    store.remove_selected_volumes().await;
+    store.remove_selected_images().await;
+    assert_eq!(engine.remove_volume_calls.lock().unwrap().clone(), vec!["cache"]);
+    let calls = engine.remove_calls.lock().unwrap().clone();
+    assert_eq!(calls, vec![("redis:7-alpine".to_string(), false)]);
+    let st = store.state();
+    assert!(st.selected_volume_names.contains("pgdata"));
+    assert!(st.selected_image_refs.contains("nginx:latest"));
 }

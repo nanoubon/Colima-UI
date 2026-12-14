@@ -38,6 +38,8 @@ pub enum DestructiveActionKind {
     PruneDanglingImages,
     PruneAllUnusedImages,
     RemoveVolume(String),
+    BulkRemoveSelectedImages,
+    BulkRemoveSelectedVolumes,
     PruneVolumes,
 }
 
@@ -371,6 +373,14 @@ fn execute_destructive_action(
         DestructiveActionKind::RemoveVolume(name) => {
             let store = Arc::clone(image_store);
             rt.spawn(async move { store.remove_volume(&name).await });
+        }
+        DestructiveActionKind::BulkRemoveSelectedImages => {
+            let store = Arc::clone(image_store);
+            rt.spawn(async move { store.remove_selected_images().await });
+        }
+        DestructiveActionKind::BulkRemoveSelectedVolumes => {
+            let store = Arc::clone(image_store);
+            rt.spawn(async move { store.remove_selected_volumes().await });
         }
         DestructiveActionKind::PruneVolumes => {
             let store = Arc::clone(image_store);

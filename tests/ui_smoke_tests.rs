@@ -234,10 +234,28 @@ fn headless_ui_renders_all_views_and_modals_in_dark_and_light_modes() {
                 let mut pp = PullProgress::default();
                 pp.ingest("a1b2c3d4e5f6: Downloading [==> ] 12MB/40MB");
                 img_st.pull_progress = Some(pp);
+                // Bulk-selection toolbar and checkboxes
+                let refs: Vec<String> = img_st.images.iter().map(|i| i.removal_reference()).collect();
+                img_st.selected_image_refs.extend(refs);
+                let names: Vec<String> = img_st.volumes.iter().map(|v| v.name.clone()).collect();
+                img_st.selected_volume_names.extend(names);
             }
             run_frame(&ctx, window_size, |ui| {
                 app.render_root_ui(ui);
             });
+            {
+                let mut st = app.image_store.state();
+                st.volume_search_text = "no-such-volume".to_string();
+                st.search_text = "no-such-image".to_string();
+            }
+            run_frame(&ctx, window_size, |ui| {
+                app.render_root_ui(ui);
+            });
+            {
+                let mut st = app.image_store.state();
+                st.volume_search_text.clear();
+                st.search_text.clear();
+            }
         }
 
         // Menu Bar Popover (360x600)

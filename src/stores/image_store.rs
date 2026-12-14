@@ -15,6 +15,35 @@ use crate::models::image::{
 use crate::services::container_engine::{ContainerEngine, ContainerEngineCapabilities};
 use crate::stores::profile_store::RepaintCallback;
 
+/// Usage filter shared by the Local images and Volumes lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UsageFilter {
+    #[default]
+    All,
+    InUse,
+    Unused,
+}
+
+impl UsageFilter {
+    pub const ALL: [UsageFilter; 3] = [Self::All, Self::InUse, Self::Unused];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::InUse => "In use",
+            Self::Unused => "Unused",
+        }
+    }
+
+    pub const fn matches(self, in_use: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::InUse => in_use,
+            Self::Unused => !in_use,
+        }
+    }
+}
+
 pub type ActiveImagesProvider = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
 
 pub struct ImageStoreState {
@@ -23,6 +52,12 @@ pub struct ImageStoreState {
     pub volumes: Vec<DockerVolume>,
     pub in_flight_ids: HashSet<String>,
     pub search_text: String,
+    pub image_filter: UsageFilter,
+    pub volume_search_text: String,
+    pub volume_filter: UsageFilter,
+    /// Selected image rows, keyed by `DockerImage::removal_reference()`.
+    pub selected_image_refs: HashSet<String>,
+    pub selected_volume_names: HashSet<String>,
     pub pull_reference: String,
     pub pull_progress: Option<PullProgress>,
     pub is_pulling: bool,
@@ -48,23 +83,63 @@ pub struct ImageStoreState {
 impl ImageStoreState {
     pub fn filtered_images(&self) -> Vec<DockerImage> {
         let query = self.search_text.trim().to_ascii_lowercase();
-        if query.is_empty() {
-            return self.images.clone();
-        }
         self.images
             .iter()
             .filter(|image| {
-                image.repository.to_ascii_lowercase().contains(&query)
-                    || image.tag.to_ascii_lowercase().contains(&query)
-                    || image.short_id().to_ascii_lowercase().contains(&query)
-                    || image.id.to_ascii_lowercase().contains(&query)
-                    || image
-                        .display_reference()
-                        .to_ascii_lowercase()
-                        .contains(&query)
+                self.image_filter.matches(image.in_use)
+                    && (query.is_empty() || Self::image_matches(image, &query))
             })
             .cloned()
             .collect()
+    }
+
+    /// Selected image references that are currently visible under the active filters.
+    pub fn visible_selected_image_refs(&self) -> HashSet<String> {
+        self.filtered_images()
+            .iter()
+            .map(|i| i.removal_reference())
+            .filter(|r| self.selected_image_refs.contains(r))
+            .collect()
+    }
+
+    /// Selected volume names that are currently visible under the active filters.
+    pub fn visible_selected_volume_names(&self) -> HashSet<String> {
+        self.filtered_volumes()
+            .into_iter()
+            .map(|v| v.name)
+            .filter(|n| self.selected_volume_names.contains(n))
+            .collect()
+    }
+
+    pub fn filtered_volumes(&self) -> Vec<DockerVolume> {
+        let query = self.volume_search_text.trim().to_ascii_lowercase();
+        // Engines without volume in-use info report `false` for all volumes, so the usage filter is ignored.
+        let usage = if self.capabilities.supports_volume_in_use {
+            self.volume_filter
+        } else {
+            UsageFilter::All
+        };
+        self.volumes
+            .iter()
+            .filter(|vol| {
+                usage.matches(vol.in_use)
+                    && (query.is_empty()
+                        || vol.name.to_ascii_lowercase().contains(&query)
+                        || vol.driver.to_ascii_lowercase().contains(&query))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn image_matches(image: &DockerImage, query: &str) -> bool {
+        image.repository.to_ascii_lowercase().contains(query)
+            || image.tag.to_ascii_lowercase().contains(query)
+            || image.short_id().to_ascii_lowercase().contains(query)
+            || image.id.to_ascii_lowercase().contains(query)
+            || image
+                .display_reference()
+                .to_ascii_lowercase()
+                .contains(query)
     }
 
     pub fn has_active_actions(&self) -> bool {
@@ -143,6 +218,11 @@ impl ImageStore {
                 volumes: Vec::new(),
                 in_flight_ids: HashSet::new(),
                 search_text: String::new(),
+                image_filter: UsageFilter::All,
+                volume_search_text: String::new(),
+                volume_filter: UsageFilter::All,
+                selected_image_refs: HashSet::new(),
+                selected_volume_names: HashSet::new(),
                 pull_reference: String::new(),
                 pull_progress: None,
                 is_pulling: false,
@@ -220,6 +300,8 @@ impl ImageStore {
         st.images.clear();
         st.disk_usage.clear();
         st.volumes.clear();
+        st.selected_image_refs.clear();
+        st.selected_volume_names.clear();
         st.inspected_image_id = None;
         st.inspect_info = None;
         st.history_layers.clear();
@@ -286,6 +368,12 @@ impl ImageStore {
                     {
                         st.disk_usage = next_df;
                     }
+                    let image_refs: HashSet<String> =
+                        st.images.iter().map(|i| i.removal_reference()).collect();
+                    st.selected_image_refs.retain(|r| image_refs.contains(r));
+                    let volume_names: HashSet<String> =
+                        st.volumes.iter().map(|v| v.name.clone()).collect();
+                    st.selected_volume_names.retain(|n| volume_names.contains(n));
                     st.has_loaded_once = true;
                 }
                 (Err(CommandError::Cancelled { .. }), _)
@@ -501,6 +589,51 @@ impl ImageStore {
         .await;
     }
 
+    /// Removes every selected, currently visible image without `-f`. Images that cannot be removed (e.g. used by a
+    /// container) stay selected and are reported together in `last_error`.
+    pub async fn remove_selected_images(&self) {
+        let refs: Vec<String> = {
+            let st = self.state();
+            let visible = st.visible_selected_image_refs();
+            st.images
+                .iter()
+                .map(|i| i.removal_reference())
+                .filter(|r| visible.contains(r))
+                .collect()
+        };
+        let removed = self
+            .run_batch_remove(refs, |engine, reference| async move {
+                engine.remove_image(&reference, false).await
+            })
+            .await;
+        self.state()
+            .selected_image_refs
+            .retain(|r| !removed.contains(r));
+    }
+
+    /// Removes every selected, currently visible volume. Volumes that cannot be removed (e.g. in use) stay selected
+    /// and are reported together in `last_error`.
+    pub async fn remove_selected_volumes(&self) {
+        let names: Vec<String> = {
+            let st = self.state();
+            let visible = st.visible_selected_volume_names();
+            st.volumes
+                .iter()
+                .map(|v| v.name.clone())
+                .filter(|n| visible.contains(n))
+                .collect()
+        };
+        let keys: Vec<String> = names.iter().map(|n| Self::volume_in_flight_key(n)).collect();
+        let removed = self
+            .run_batch_remove_keyed(names, keys, |engine, name| async move {
+                engine.remove_volume(&name).await
+            })
+            .await;
+        self.state()
+            .selected_volume_names
+            .retain(|n| !removed.contains(n));
+    }
+
     pub async fn prune_volumes(&self) {
         self.prune(
             Self::PRUNE_VOLUMES_IN_FLIGHT_KEY,
@@ -618,6 +751,75 @@ impl ImageStore {
             }
         };
         self.refresh(active_refs, false).await;
+    }
+
+    async fn run_batch_remove<F, Fut>(&self, items: Vec<String>, operation: F) -> HashSet<String>
+    where
+        F: Fn(Arc<dyn ContainerEngine>, String) -> Fut,
+        Fut: std::future::Future<Output = Result<(), CommandError>>,
+    {
+        let keys = items.clone();
+        self.run_batch_remove_keyed(items, keys, operation).await
+    }
+
+    /// Runs `operation` sequentially for each item (skipping items already in flight), then
+    /// refreshes once. Returns the items that were removed successfully.
+    async fn run_batch_remove_keyed<F, Fut>(
+        &self,
+        items: Vec<String>,
+        keys: Vec<String>,
+        operation: F,
+    ) -> HashSet<String>
+    where
+        F: Fn(Arc<dyn ContainerEngine>, String) -> Fut,
+        Fut: std::future::Future<Output = Result<(), CommandError>>,
+    {
+        let mut succeeded = HashSet::new();
+        let (engine, eligible) = {
+            let mut st = self.state();
+            let Some(engine) = st.engine.clone() else {
+                return succeeded;
+            };
+            let mut eligible = Vec::new();
+            for (item, key) in items.into_iter().zip(keys) {
+                if st.in_flight_ids.insert(key.clone()) {
+                    eligible.push((item, key));
+                }
+            }
+            if eligible.is_empty() {
+                return succeeded;
+            }
+            (engine, eligible)
+        };
+        self.notify_repaint();
+
+        let mut errors = Vec::new();
+        for (item, _) in &eligible {
+            match operation(engine.clone(), item.clone()).await {
+                Ok(()) => {
+                    succeeded.insert(item.clone());
+                }
+                Err(CommandError::Cancelled { .. }) => {}
+                Err(err) => errors.push(format!("{item}: {err}")),
+            }
+        }
+
+        let active_refs = {
+            let mut st = self.state();
+            for (_, key) in &eligible {
+                st.in_flight_ids.remove(key);
+            }
+            if !errors.is_empty() {
+                st.last_error = Some(errors.join("\n"));
+            }
+            if let Some(provider) = &st.active_images_provider {
+                provider()
+            } else {
+                st.last_synced_active_images.clone()
+            }
+        };
+        self.refresh(active_refs, false).await;
+        succeeded
     }
 
     async fn prune<F, Fut>(&self, key: &str, default_notice: &str, operation: F)
