@@ -1,9 +1,9 @@
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::{
     Align, ComboBox, CornerRadius, CursorIcon, DragValue, Frame, Grid, Key, Layout, Margin,
-    Order, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, Window,
+    Order, Response, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, Window,
 };
 
 use crate::core::settings::{AppSettings, AppearanceMode};
@@ -21,7 +21,7 @@ use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
 use crate::ui::components::{
-    brand_mark, caption_text, command_preview_box, destructive_button_enabled, heading_text,
+    brand_mark, caption_text, command_preview_box, destructive_button_enabled,
     meta_chip, notice_banner, paint_focus_ring, primary_button, primary_button_enabled,
     secondary_button, section_header, segmented_control, NoticeKind,
 };
@@ -148,7 +148,7 @@ pub fn render_active_modal(
 
     let screen = ctx.content_rect();
     let mut scrim_clicked = false;
-    egui::Area::new(egui::Id::NULL.with("colima_modal_scrim"))
+    let scrim_layer = egui::Area::new(egui::Id::NULL.with("colima_modal_scrim"))
         .order(Order::Middle)
         .fixed_pos(screen.min)
         .constrain(false)
@@ -158,15 +158,25 @@ pub fn render_active_modal(
             if resp.clicked() {
                 scrim_clicked = true;
             }
-        });
+        })
+        .response
+        .layer_id;
+    // The page under the scrim takes no input or Tab focus, so Tab cycles inside the sheet.
+    ctx.memory_mut(|m| m.set_modal_layer(scrim_layer));
 
-    let escape_pressed = ctx.input(|i| i.key_pressed(Key::Escape));
+    // Escape closes an open ComboBox first, and the sheet only on the next press.
+    let escape_pressed = !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape));
+    // A stray click beside a form must not throw away what was typed.
+    let is_form = matches!(
+        modal,
+        Some(ActiveModal::NewProfile(_) | ActiveModal::RunContainer(_) | ActiveModal::TagImage(_))
+    );
     let modal_frame = Frame::new()
         .fill(palette.surface)
         .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
         .inner_margin(Margin::same(26))
         .shadow(ctx.global_style().visuals.window_shadow);
-    let mut close_modal = escape_pressed || scrim_clicked;
+    let mut close_modal = escape_pressed || (scrim_clicked && !is_form);
 
     let win_resp = match modal {
         Some(ActiveModal::NewProfile(state)) => show_sheet(ctx, modal_frame, "New Colima Profile", 600.0, false, |ui| {
@@ -272,14 +282,94 @@ fn show_sheet(
     };
     window
         .show(ctx, |ui| {
+            if just_opened(ui)
+                && let Some(id) = ctx.memory(|m| m.focused())
+            {
+                // Focus left on the page behind would swallow Tab and Enter.
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
             if !resizable {
                 ui.set_width(width);
             }
-            ui.label(heading_text(title).size(22.0));
+            ui.label(RichText::new(title).size(18.0).family(Weight::SemiBold.family()));
             ui.add_space(18.0);
             add_contents(ui);
         })
         .map(|ir| ir.response.layer_id)
+}
+
+/// True on the first frame a sheet is shown.
+fn just_opened(ui: &Ui) -> bool {
+    !ui.ctx().memory(|m| m.areas().visible_last_frame(&ui.layer_id()))
+}
+
+/// Gives the sheet's first field keyboard focus when the sheet opens.
+fn focus_on_open(ui: &Ui, field: &Response) {
+    if just_opened(ui) {
+        field.request_focus();
+    }
+}
+
+/// The New Profile input a validation error is shown under.
+#[derive(PartialEq)]
+enum ProfileField {
+    Name,
+    Cpu,
+    Memory,
+    Disk,
+    Rosetta,
+}
+
+fn profile_field(err: &ProfileValidationError) -> ProfileField {
+    match err {
+        ProfileValidationError::EmptyName
+        | ProfileValidationError::InvalidNameFormat
+        | ProfileValidationError::DuplicateName(_) => ProfileField::Name,
+        ProfileValidationError::InvalidCPU { .. } => ProfileField::Cpu,
+        ProfileValidationError::InvalidMemory { .. } => ProfileField::Memory,
+        ProfileValidationError::InvalidDisk { .. } => ProfileField::Disk,
+        ProfileValidationError::RosettaRequiresVZ
+        | ProfileValidationError::RosettaRequiresAppleSilicon => ProfileField::Rosetta,
+    }
+}
+
+fn field_errors(ui: &mut Ui, palette: &ColimaPalette, errors: &[&ProfileValidationError], field: ProfileField) {
+    for err in errors.iter().filter(|e| profile_field(e) == field) {
+        ui.label(RichText::new(err.to_string()).size(13.0).color(palette.destructive));
+    }
+}
+
+/// Grid row under a field holding its errors; adds no row while the field is valid.
+fn error_row(ui: &mut Ui, palette: &ColimaPalette, errors: &[&ProfileValidationError], field: ProfileField) {
+    if errors.iter().any(|e| profile_field(e) == field) {
+        ui.allocate_space(Vec2::ZERO);
+        ui.vertical(|ui| field_errors(ui, palette, errors, field));
+        ui.end_row();
+    }
+}
+
+/// Result slot of the Run/Tag submission in flight: `true` once it succeeded, `false` once it failed.
+/// Each submission installs a fresh slot, so a task from a sheet the user already closed can't close a later one.
+type SubmissionSlot = Arc<OnceLock<bool>>;
+
+fn submission_id() -> egui::Id {
+    egui::Id::unique("colima_sheet_submission")
+}
+
+fn start_submission(ctx: &egui::Context) -> SubmissionSlot {
+    let slot = SubmissionSlot::default();
+    ctx.data_mut(|d| d.insert_temp(submission_id(), Arc::clone(&slot)));
+    slot
+}
+
+fn submission_result(ctx: &egui::Context) -> Option<bool> {
+    ctx.data(|d| d.get_temp::<SubmissionSlot>(submission_id()))
+        .and_then(|slot| slot.get().copied())
+}
+
+fn finish_submission(slot: &SubmissionSlot, ctx: &egui::Context, succeeded: bool) {
+    let _ = slot.set(succeeded);
+    ctx.request_repaint();
 }
 
 /// Right-aligned footer buttons, laid out right to left (primary first).
@@ -417,37 +507,16 @@ pub fn render_new_profile_sheet(
             }
         })
         .collect();
-    let can_create = all_errors.is_empty() && !is_in_flight;
 
+    let mut enter_submitted = false;
     ScrollArea::vertical().max_height(sheet_scroll_height(ui)).show(ui, |ui| {
         ui.label(caption_text("QUICK PRESETS", palette.text_secondary));
         ui.add_space(8.0);
         let presets = [
             ("Lightweight", "2C · 2G", 2, 2, 40, false),
-            (
-                "Standard",
-                "4C · 4G",
-                4.min(host.cpu_count),
-                4.min(host.memory_gb.saturating_sub(2).max(2)),
-                60,
-                false,
-            ),
-            (
-                "Power Dev",
-                "6C · 8G",
-                6.min(host.cpu_count),
-                8.min(host.memory_gb.saturating_sub(2).max(2)),
-                100,
-                false,
-            ),
-            (
-                "K8s Lab",
-                "4C · 8G · K8s",
-                4.min(host.cpu_count),
-                8.min(host.memory_gb.saturating_sub(2).max(2)),
-                80,
-                true,
-            ),
+            ("Standard", "4C · 4G", 4.min(host.max_cpu()), 4.min(host.max_memory_gb()), 60, false),
+            ("Power Dev", "6C · 8G", 6.min(host.max_cpu()), 8.min(host.max_memory_gb()), 100, false),
+            ("K8s Lab", "4C · 8G · K8s", 4.min(host.max_cpu()), 8.min(host.max_memory_gb()), 80, true),
         ];
 
         ui.columns(4, |cols| {
@@ -508,42 +577,61 @@ pub fn render_new_profile_sheet(
             .num_columns(2)
             .spacing([16.0, 10.0])
             .show(ui, |ui| {
-                ui.label("Name *");
-                let resp = ui.add(
-                    TextEdit::singleline(&mut state.config.name)
-                        .hint_text("e.g. dev")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(220.0),
-                );
+                let label = ui.label("Name *");
+                let resp = ui
+                    .add(
+                        TextEdit::singleline(&mut state.config.name)
+                            .hint_text("e.g. dev")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(220.0),
+                    )
+                    .labelled_by(label.id);
+                focus_on_open(ui, &resp);
                 if resp.changed() && !state.config.name.is_empty() {
                     state.has_edited_name = true;
                 }
+                enter_submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 ui.end_row();
 
-                ui.label("VM driver");
-                segmented_control(ui, palette, &VMType::ALL, &mut state.config.vm_type, |v| {
-                    v.display_name()
+                ui.allocate_space(Vec2::ZERO);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Lowercase letters, digits and -, starting with a letter or digit")
+                            .size(13.0)
+                            .color(palette.text_secondary),
+                    );
+                    field_errors(ui, palette, &visible_errors, ProfileField::Name);
                 });
                 ui.end_row();
 
-                ui.label("Runtime");
-                segmented_control(
-                    ui,
-                    palette,
-                    &ContainerRuntime::ALL,
-                    &mut state.config.runtime,
-                    |r| r.as_str(),
-                );
+                let label = ui.label("VM driver");
+                ui.scope(|ui| {
+                    segmented_control(ui, palette, &VMType::ALL, &mut state.config.vm_type, |v| {
+                        v.display_name()
+                    })
+                })
+                .response
+                .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label("Architecture");
-                segmented_control(
-                    ui,
-                    palette,
-                    &VMArchitecture::ALL,
-                    &mut state.config.arch,
-                    |a| a.as_str(),
-                );
+                let label = ui.label("Runtime");
+                ui.scope(|ui| {
+                    segmented_control(ui, palette, &ContainerRuntime::ALL, &mut state.config.runtime, |r| {
+                        r.as_str()
+                    })
+                })
+                .response
+                .labelled_by(label.id);
+                ui.end_row();
+
+                let label = ui.label("Architecture");
+                ui.scope(|ui| {
+                    segmented_control(ui, palette, &VMArchitecture::ALL, &mut state.config.arch, |a| {
+                        a.as_str()
+                    })
+                })
+                .response
+                .labelled_by(label.id);
                 ui.end_row();
             });
 
@@ -556,29 +644,41 @@ pub fn render_new_profile_sheet(
                 None,
             );
         });
-        ui.horizontal(|ui| {
-            ui.label("CPU cores:");
-            ui.add(
-                DragValue::new(&mut state.config.cpu)
-                    .range(1..=(host.cpu_count * 2).max(1))
-                    .suffix(" vCPU"),
-            );
-            ui.add_space(12.0);
-            ui.label("Memory:");
-            ui.add(
-                DragValue::new(&mut state.config.memory_gb)
-                    .range(1..=host.memory_gb.max(2))
-                    .suffix(" GB"),
-            );
-            ui.add_space(12.0);
-            ui.label("Disk:");
-            ui.add(
-                DragValue::new(&mut state.config.disk_gb)
-                    .range(5..=2048)
-                    .speed(5)
-                    .suffix(" GB"),
-            );
-        });
+        Grid::new("new_profile_compute_grid")
+            .num_columns(2)
+            .spacing([16.0, 10.0])
+            .show(ui, |ui| {
+                let label = ui.label("CPU cores");
+                ui.add(
+                    DragValue::new(&mut state.config.cpu)
+                        .range(1..=host.max_cpu())
+                        .suffix(" vCPU"),
+                )
+                .labelled_by(label.id);
+                ui.end_row();
+                error_row(ui, palette, &visible_errors, ProfileField::Cpu);
+
+                let label = ui.label("Memory");
+                ui.add(
+                    DragValue::new(&mut state.config.memory_gb)
+                        .range(1..=host.max_memory_gb())
+                        .suffix(" GB"),
+                )
+                .labelled_by(label.id);
+                ui.end_row();
+                error_row(ui, palette, &visible_errors, ProfileField::Memory);
+
+                let label = ui.label("Disk");
+                ui.add(
+                    DragValue::new(&mut state.config.disk_gb)
+                        .range(ProfileCreateConfig::MINIMUM_DISK_GB..=2048)
+                        .speed(5)
+                        .suffix(" GB"),
+                )
+                .labelled_by(label.id);
+                ui.end_row();
+                error_row(ui, palette, &visible_errors, ProfileField::Disk);
+            });
 
         sheet_section(ui, palette, "Features", |_| {});
         ui.checkbox(&mut state.config.kubernetes, "Enable Kubernetes (--kubernetes)");
@@ -586,28 +686,22 @@ pub fn render_new_profile_sheet(
             &mut state.config.rosetta,
             "Enable Rosetta x86_64 emulation (--vz-rosetta)",
         );
+        field_errors(ui, palette, &visible_errors, ProfileField::Rosetta);
         ui.checkbox(
             &mut state.config.network_address,
             "Assign reachable IP address (--network-address)",
         );
-
-        if !visible_errors.is_empty() {
-            ui.add_space(12.0);
-            let combined = visible_errors
-                .iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            notice_banner(ui, palette, NoticeKind::Error, &combined, false);
-        }
     });
 
     command_preview(ui, palette, &state.config.command_preview("colima"));
 
     sheet_footer(ui, |ui| {
-        if primary_button_enabled(ui, palette, "Create & Start", can_create).clicked() {
+        // Enabled while invalid, so a click can reveal why (an untouched name shows no error yet).
+        if primary_button_enabled(ui, palette, "Create & Start", !is_in_flight).clicked()
+            || (enter_submitted && !is_in_flight)
+        {
             state.attempted_submit = true;
-            if can_create {
+            if all_errors.is_empty() {
                 let pending = state.config.clone();
                 {
                     let mut st = profile_store.state();
@@ -638,11 +732,19 @@ pub fn render_run_container_sheet(
     rt: &tokio::runtime::Handle,
 ) -> bool {
     let mut should_close = false;
+    if state.is_submitting
+        && let Some(succeeded) = submission_result(ui.ctx())
+    {
+        state.is_submitting = false;
+        // A failure keeps the sheet open on the user's input, with the store's error shown.
+        should_close = succeeded;
+    }
     let errors = state.config.validate();
     let can_run = errors.is_empty() && !state.is_submitting;
 
     let image_error = image_store.state().last_error.clone();
 
+    let mut enter_submitted = false;
     ScrollArea::vertical().max_height(sheet_scroll_height(ui)).show(ui, |ui| {
         if let Some(err) = image_error
             && notice_banner(ui, palette, NoticeKind::Error, &err, true)
@@ -656,23 +758,30 @@ pub fn render_run_container_sheet(
             .num_columns(2)
             .spacing([16.0, 10.0])
             .show(ui, |ui| {
-                ui.label("Image *");
-                ui.add(
-                    TextEdit::singleline(&mut state.config.image)
-                        .hint_text("nginx:latest")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(340.0),
-                );
+                let label = ui.label("Image *");
+                let image = ui
+                    .add(
+                        TextEdit::singleline(&mut state.config.image)
+                            .hint_text("nginx:latest")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(340.0),
+                    )
+                    .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label("Name (optional)");
-                ui.add(
-                    TextEdit::singleline(&mut state.config.name)
-                        .hint_text("my-container")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(340.0),
-                );
+                let label = ui.label("Name (optional)");
+                let name = ui
+                    .add(
+                        TextEdit::singleline(&mut state.config.name)
+                            .hint_text("my-container")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(340.0),
+                    )
+                    .labelled_by(label.id);
                 ui.end_row();
+
+                enter_submitted = (image.lost_focus() || name.lost_focus())
+                    && ui.input(|i| i.key_pressed(Key::Enter));
             });
 
         sheet_section(ui, palette, "Port Mappings", |ui| {
@@ -696,7 +805,10 @@ pub fn render_run_container_sheet(
                         .font(egui::TextStyle::Monospace)
                         .desired_width(120.0),
                 );
-                if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
+                if destructive_button_enabled(ui, palette, "Remove", false, true)
+                    .accessible_name(format!("Remove port {}", idx + 1))
+                    .clicked()
+                {
                     remove_idx = Some(idx);
                 }
             });
@@ -726,7 +838,10 @@ pub fn render_run_container_sheet(
                         .font(egui::TextStyle::Monospace)
                         .desired_width(190.0),
                 );
-                if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
+                if destructive_button_enabled(ui, palette, "Remove", false, true)
+                    .accessible_name(format!("Remove variable {}", idx + 1))
+                    .clicked()
+                {
                     remove_idx = Some(idx);
                 }
             });
@@ -754,7 +869,10 @@ pub fn render_run_container_sheet(
                 {
                     mount.host_path = folder.to_string_lossy().into_owned();
                 }
-                if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
+                if destructive_button_enabled(ui, palette, "Remove", false, true)
+                    .accessible_name(format!("Remove mount {}", idx + 1))
+                    .clicked()
+                {
                     remove_idx = Some(idx);
                 }
             });
@@ -809,22 +927,29 @@ pub fn render_run_container_sheet(
     );
 
     sheet_footer(ui, |ui| {
-        if primary_button_enabled(ui, palette, "Run", can_run).clicked() {
+        if primary_button_enabled(ui, palette, "Run", can_run).clicked() || (enter_submitted && can_run) {
             state.is_submitting = true;
+            image_store.dismiss_error();
+            let slot = start_submission(ui.ctx());
+            let ctx = ui.ctx().clone();
             let config = state.config.clone();
             let img_store = Arc::clone(image_store);
             let ctr_store = Arc::clone(container_store);
             rt.spawn(async move {
-                if img_store.run_container(&config).await {
+                let succeeded = img_store.run_container(&config).await;
+                finish_submission(&slot, &ctx, succeeded);
+                if succeeded {
                     ctr_store.refresh(false).await;
                     let active = ctr_store.state().active_container_images();
                     img_store.sync_in_use(active);
                 }
             });
-            should_close = true;
         }
         if secondary_button(ui, palette, "Cancel").clicked() {
             should_close = true;
+        }
+        if state.is_submitting {
+            ui.spinner();
         }
     });
 
@@ -839,6 +964,13 @@ pub fn render_tag_image_sheet(
     rt: &tokio::runtime::Handle,
 ) -> bool {
     let mut should_close = false;
+    if state.is_submitting
+        && let Some(succeeded) = submission_result(ui.ctx())
+    {
+        state.is_submitting = false;
+        // A failure keeps the sheet open on the user's input, with the store's error shown.
+        should_close = succeeded;
+    }
     let source_ref = if state.image.is_dangling() {
         state.image.id.clone()
     } else {
@@ -878,6 +1010,7 @@ pub fn render_tag_image_sheet(
                 .desired_width(f32::INFINITY),
         )
         .labelled_by(target_label.id);
+    focus_on_open(ui, &resp);
     if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && can_tag {
         enter_submitted = true;
     }
@@ -892,20 +1025,36 @@ pub fn render_tag_image_sheet(
             false,
         );
     }
+    let image_error = image_store.state().last_error.clone();
+    if let Some(err) = image_error {
+        ui.add_space(12.0);
+        if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
+            image_store.dismiss_error();
+        }
+    }
 
     sheet_footer(ui, |ui| {
         if primary_button_enabled(ui, palette, "Tag", can_tag).clicked() || enter_submitted {
             state.is_submitting = true;
+            image_store.dismiss_error();
+            let slot = start_submission(ui.ctx());
+            let ctx = ui.ctx().clone();
             let store = Arc::clone(image_store);
             let src = source_ref.clone();
             let tgt = trimmed.clone();
             rt.spawn(async move {
                 store.tag(&src, &tgt).await;
+                // ponytail: `tag` returns no result, so success is "no error set"; a failed refresh after a
+                // good tag keeps the sheet open. Make ImageStore::tag return bool, as run_container does.
+                let succeeded = store.state().last_error.is_none();
+                finish_submission(&slot, &ctx, succeeded);
             });
-            should_close = true;
         }
         if secondary_button(ui, palette, "Cancel").clicked() {
             should_close = true;
+        }
+        if state.is_submitting {
+            ui.spinner();
         }
     });
 
@@ -1110,6 +1259,7 @@ pub fn render_confirm_destructive_sheet(
                     .desired_width(f32::INFINITY),
             )
             .labelled_by(label.id);
+        focus_on_open(ui, &resp);
         if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && conf.can_confirm() {
             enter_submitted = true;
         }

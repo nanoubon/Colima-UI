@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, ViewportBuilder, ViewportCommand, ViewportId};
 
@@ -16,6 +16,9 @@ use crate::ui::onboarding::OnboardingUiState;
 use crate::ui::sheets::{render_active_modal, ActiveModal, NewProfileSheetState};
 use crate::ui::tray::{TrayAction, TrayController};
 
+/// How long after focus loss closed the popover a tray click still counts as the click that closed it.
+const POPOVER_BLUR_GRACE: Duration = Duration::from_millis(500);
+
 pub struct ColimaUiApp {
     pub profile_store: Arc<ProfileStore>,
     pub container_store: Arc<ContainerStore>,
@@ -31,6 +34,10 @@ pub struct ColimaUiApp {
     pub main_window_visible: bool,
     pub confirm_quit: bool,
 
+    /// The popover held focus since it opened, so losing focus now means the user clicked away.
+    popover_had_focus: bool,
+    popover_needs_focus: bool,
+    popover_blurred_at: Option<Instant>,
     enable_tray: bool,
     tray: Option<TrayController>,
     tray_init_attempted: bool,
@@ -67,6 +74,9 @@ impl ColimaUiApp {
             popover_onboarding_state: OnboardingUiState::default(),
             active_modal: None,
             show_popover: false,
+            popover_had_focus: false,
+            popover_needs_focus: false,
+            popover_blurred_at: None,
             main_window_visible: true,
             confirm_quit: false,
             enable_tray: true,
@@ -99,6 +109,9 @@ impl ColimaUiApp {
             popover_onboarding_state: OnboardingUiState::default(),
             active_modal: None,
             show_popover: false,
+            popover_had_focus: false,
+            popover_needs_focus: false,
+            popover_blurred_at: None,
             main_window_visible: true,
             confirm_quit: false,
             enable_tray,
@@ -133,8 +146,22 @@ impl ColimaUiApp {
     }
 
     fn open_new_profile(&mut self, ctx: &egui::Context) {
+        self.open_sheet(ctx, || ActiveModal::NewProfile(NewProfileSheetState::default()));
+    }
+
+    /// Shows the main window with `sheet` on it, unless a sheet is already open: replacing it would discard its input.
+    fn open_sheet(&mut self, ctx: &egui::Context, sheet: impl FnOnce() -> ActiveModal) {
         self.show_main_window(ctx);
-        self.active_modal = Some(ActiveModal::NewProfile(NewProfileSheetState::default()));
+        if self.active_modal.is_none() {
+            self.active_modal = Some(sheet());
+        }
+    }
+
+    fn hide_popover(&mut self) {
+        self.show_popover = false;
+        self.popover_had_focus = false;
+        self.profile_store
+            .set_menu_bar_visible(false, self.rt.handle());
     }
 
     fn open_logs(&mut self, ctx: &egui::Context) {
@@ -179,9 +206,20 @@ impl ColimaUiApp {
             for action in actions {
                 match action {
                     TrayAction::TogglePopover => {
-                        self.show_popover = !self.show_popover;
-                        self.profile_store
-                            .set_menu_bar_visible(self.show_popover, self.rt.handle());
+                        // Pressing the tray icon takes focus from the open popover, which closes it;
+                        // the release that follows must not reopen it.
+                        let closed_by_this_click = self
+                            .popover_blurred_at
+                            .take()
+                            .is_some_and(|at| at.elapsed() < POPOVER_BLUR_GRACE);
+                        if self.show_popover {
+                            self.hide_popover();
+                        } else if !closed_by_this_click {
+                            self.show_popover = true;
+                            self.popover_needs_focus = true;
+                            self.profile_store
+                                .set_menu_bar_visible(true, self.rt.handle());
+                        }
                     }
                     TrayAction::OpenMainWindow => {
                         self.show_main_window(ctx);
@@ -190,8 +228,7 @@ impl ColimaUiApp {
                         self.open_new_profile(ctx);
                     }
                     TrayAction::OpenSettings => {
-                        self.show_main_window(ctx);
-                        self.active_modal = Some(ActiveModal::Settings);
+                        self.open_sheet(ctx, || ActiveModal::Settings);
                     }
                     TrayAction::Quit => {
                         self.request_quit(ctx);
@@ -243,8 +280,7 @@ impl ColimaUiApp {
             self.open_logs(ctx);
         }
         if cmd_comma {
-            self.show_main_window(ctx);
-            self.active_modal = Some(ActiveModal::Settings);
+            self.open_sheet(ctx, || ActiveModal::Settings);
         }
         if cmd_q {
             self.request_quit(ctx);
@@ -303,27 +339,19 @@ impl ColimaUiApp {
         match intent {
             PopoverIntent::None => {}
             PopoverIntent::OpenMainWindow => {
-                self.show_popover = false;
-                self.profile_store
-                    .set_menu_bar_visible(false, self.rt.handle());
+                self.hide_popover();
                 self.show_main_window(&ctx);
             }
             PopoverIntent::OpenNewProfile => {
-                self.show_popover = false;
-                self.profile_store
-                    .set_menu_bar_visible(false, self.rt.handle());
+                self.hide_popover();
                 self.open_new_profile(&ctx);
             }
             PopoverIntent::OpenContainers(_) => {
-                self.show_popover = false;
-                self.profile_store
-                    .set_menu_bar_visible(false, self.rt.handle());
+                self.hide_popover();
                 self.show_main_window(&ctx);
             }
             PopoverIntent::Quit => {
-                self.show_popover = false;
-                self.profile_store
-                    .set_menu_bar_visible(false, self.rt.handle());
+                self.hide_popover();
                 self.request_quit(&ctx);
             }
         }
@@ -367,11 +395,28 @@ impl eframe::App for ColimaUiApp {
                 .with_always_on_top();
 
             ctx.show_viewport_immediate(popover_id, builder, |ui, _class| {
-                if ui.ctx().input(|i| i.viewport().close_requested()) {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
-                    self.show_popover = false;
-                    self.profile_store
-                        .set_menu_bar_visible(false, self.rt.handle());
+                if std::mem::take(&mut self.popover_needs_focus) {
+                    // A tray click leaves the app inactive; without focus, Escape and focus loss never reach the popover.
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                }
+                let (close_requested, escape, focused) = ui.ctx().input(|i| {
+                    (i.viewport().close_requested(), i.key_pressed(Key::Escape), i.viewport().focused)
+                });
+                // Escape closes the docker-context ComboBox first.
+                let escape = escape && !egui::Popup::is_any_open(ui.ctx());
+                if focused == Some(true) {
+                    self.popover_had_focus = true;
+                }
+                // A new window reports unfocused before it gains focus, so only a loss after focus counts.
+                let lost_focus = self.popover_had_focus && focused == Some(false);
+                if close_requested || escape || lost_focus {
+                    if close_requested {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+                    }
+                    if lost_focus {
+                        self.popover_blurred_at = Some(Instant::now());
+                    }
+                    self.hide_popover();
                     return;
                 }
                 self.render_popover_ui(ui);
