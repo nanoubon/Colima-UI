@@ -93,20 +93,36 @@ impl ImageStoreState {
             .collect()
     }
 
-    /// Selected image references that are currently visible under the active filters.
-    pub fn visible_selected_image_refs(&self) -> HashSet<String> {
+    /// Removal references of visible images that no action is running on, in list order.
+    pub fn selectable_image_refs(&self) -> Vec<String> {
         self.filtered_images()
             .iter()
+            .filter(|i| !ImageStore::is_image_in_flight(&self.in_flight_ids, i))
             .map(|i| i.removal_reference())
+            .collect()
+    }
+
+    /// Names of visible volumes that no action is running on, in list order.
+    pub fn selectable_volume_names(&self) -> Vec<String> {
+        self.filtered_volumes()
+            .into_iter()
+            .map(|v| v.name)
+            .filter(|n| !self.in_flight_ids.contains(&ImageStore::volume_in_flight_key(n)))
+            .collect()
+    }
+
+    /// Selected images that a bulk remove would act on: visible and not already busy.
+    pub fn visible_selected_image_refs(&self) -> HashSet<String> {
+        self.selectable_image_refs()
+            .into_iter()
             .filter(|r| self.selected_image_refs.contains(r))
             .collect()
     }
 
-    /// Selected volume names that are currently visible under the active filters.
+    /// Selected volumes that a bulk remove would act on: visible and not already busy.
     pub fn visible_selected_volume_names(&self) -> HashSet<String> {
-        self.filtered_volumes()
+        self.selectable_volume_names()
             .into_iter()
-            .map(|v| v.name)
             .filter(|n| self.selected_volume_names.contains(n))
             .collect()
     }
@@ -265,6 +281,11 @@ impl ImageStore {
 
     pub fn volume_in_flight_key(name: &str) -> String {
         format!("volume:{name}")
+    }
+
+    /// Image actions lock on the removal reference, which is either the ID or the display reference.
+    pub fn is_image_in_flight(in_flight_ids: &HashSet<String>, image: &DockerImage) -> bool {
+        in_flight_ids.contains(&image.id) || in_flight_ids.contains(&image.display_reference())
     }
 
     pub fn configure(&self, profile_name: Option<&str>, engine: Option<Arc<dyn ContainerEngine>>) {
@@ -602,7 +623,7 @@ impl ImageStore {
                 .collect()
         };
         let removed = self
-            .run_batch_remove(refs, |engine, reference| async move {
+            .run_batch_remove(refs.clone(), refs, "image", |engine, reference| async move {
                 engine.remove_image(&reference, false).await
             })
             .await;
@@ -625,7 +646,7 @@ impl ImageStore {
         };
         let keys: Vec<String> = names.iter().map(|n| Self::volume_in_flight_key(n)).collect();
         let removed = self
-            .run_batch_remove_keyed(names, keys, |engine, name| async move {
+            .run_batch_remove(names, keys, "volume", |engine, name| async move {
                 engine.remove_volume(&name).await
             })
             .await;
@@ -753,21 +774,14 @@ impl ImageStore {
         self.refresh(active_refs, false).await;
     }
 
-    async fn run_batch_remove<F, Fut>(&self, items: Vec<String>, operation: F) -> HashSet<String>
-    where
-        F: Fn(Arc<dyn ContainerEngine>, String) -> Fut,
-        Fut: std::future::Future<Output = Result<(), CommandError>>,
-    {
-        let keys = items.clone();
-        self.run_batch_remove_keyed(items, keys, operation).await
-    }
-
     /// Runs `operation` sequentially for each item (skipping items already in flight), then
-    /// refreshes once. Returns the items that were removed successfully.
-    async fn run_batch_remove_keyed<F, Fut>(
+    /// refreshes once. Reports "Removed X of N" in `last_prune_notice` and returns the items
+    /// that were removed successfully.
+    async fn run_batch_remove<F, Fut>(
         &self,
         items: Vec<String>,
         keys: Vec<String>,
+        noun: &str,
         operation: F,
     ) -> HashSet<String>
     where
@@ -775,11 +789,14 @@ impl ImageStore {
         Fut: std::future::Future<Output = Result<(), CommandError>>,
     {
         let mut succeeded = HashSet::new();
+        let total = items.len();
         let (engine, eligible) = {
             let mut st = self.state();
             let Some(engine) = st.engine.clone() else {
                 return succeeded;
             };
+            // Cleared so the same notice text shows again after a repeat run.
+            st.last_prune_notice = None;
             let mut eligible = Vec::new();
             for (item, key) in items.into_iter().zip(keys) {
                 if st.in_flight_ids.insert(key.clone()) {
@@ -811,6 +828,10 @@ impl ImageStore {
             }
             if !errors.is_empty() {
                 st.last_error = Some(errors.join("\n"));
+            }
+            if !succeeded.is_empty() {
+                st.last_prune_notice =
+                    Some(format!("Removed {} of {total} {noun}(s).", succeeded.len()));
             }
             if let Some(provider) = &st.active_images_provider {
                 provider()

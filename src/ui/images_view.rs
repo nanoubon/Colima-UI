@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Align, Align2, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, ScrollArea, TextEdit, Ui,
-    Vec2,
+    Align, Align2, CornerRadius, CursorIcon, Frame, Layout, Margin, ProgressBar, Response, RichText,
+    ScrollArea, TextEdit, Ui, Vec2,
 };
 
 use crate::core::theme::{mono_semibold_family, ColimaMetrics, ColimaPalette, Weight};
@@ -14,7 +14,7 @@ use crate::stores::image_store::{ImageStore, UsageFilter};
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
     caption_text, colima_card, copy_button, destructive_button_enabled, empty_state, heading_text,
-    launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled,
+    icon_button, launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled,
     secondary_button, secondary_button_enabled, section_header, segmented_control, status_pill, NoticeKind, UiIcon, BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{
@@ -127,6 +127,8 @@ pub fn render_images_view(
         image_filter,
         volume_filter,
         mut volume_search_text,
+        selectable_image_refs,
+        selectable_volume_names,
         selected_image_refs,
         selected_volume_names,
         disk_usage,
@@ -151,6 +153,8 @@ pub fn render_images_view(
             st.image_filter,
             st.volume_filter,
             st.volume_search_text.clone(),
+            st.selectable_image_refs(),
+            st.selectable_volume_names(),
             st.visible_selected_image_refs(),
             st.visible_selected_volume_names(),
             st.disk_usage.clone(),
@@ -167,6 +171,17 @@ pub fn render_images_view(
             st.last_prune_notice.clone(),
         )
     };
+
+    let images_filtered = !search_text.trim().is_empty() || image_filter != UsageFilter::All;
+    let image_no_match = no_match_message("images", &search_text, image_filter);
+    // Engines without volume in-use info ignore the usage filter (see `filtered_volumes`).
+    let volume_usage = if capabilities.supports_volume_in_use {
+        volume_filter
+    } else {
+        UsageFilter::All
+    };
+    let volumes_filtered = !volume_search_text.trim().is_empty() || volume_usage != UsageFilter::All;
+    let volume_no_match = no_match_message("volumes", &volume_search_text, volume_usage);
 
     if ui_state.last_prune_notice_seen != last_prune_notice {
         ui_state.last_prune_notice_seen = last_prune_notice.clone();
@@ -185,7 +200,10 @@ pub fn render_images_view(
             meta_chip(
                 ui,
                 palette,
-                &format!("{} local", images.len()),
+                &format!(
+                    "{} local",
+                    count_label(filtered_images.len(), images.len(), images_filtered)
+                ),
                 true,
                 Some(palette.memory_tint),
             );
@@ -207,7 +225,11 @@ pub fn render_images_view(
 
                 let prune = secondary_button(ui, palette, "Prune ▾");
                 egui::Popup::menu(&prune).show(|ui| {
-                    if ui.button("Prune dangling images").clicked() {
+                    if ui
+                        .button("Prune dangling images")
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
                         *active_modal = Some(ActiveModal::ConfirmDestructive(
                             DestructiveConfirmation::standard(
                                 "Prune dangling images?",
@@ -225,6 +247,7 @@ pub fn render_images_view(
                         .button(
                             RichText::new("Prune all unused images…").color(palette.destructive),
                         )
+                        .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
                         *active_modal = Some(ActiveModal::ConfirmDestructive(
@@ -244,6 +267,7 @@ pub fn render_images_view(
                     ui.separator();
                     if ui
                         .button(RichText::new("Prune unused volumes…").color(palette.destructive))
+                        .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
                         *active_modal = Some(ActiveModal::ConfirmDestructive(
@@ -306,7 +330,7 @@ pub fn render_images_view(
                                     ));
                                     ui.label(
                                         RichText::new(&item.size)
-                                            .size(16.0)
+                                            .size(21.0)
                                             .family(mono_semibold_family())
                                             .color(palette.text_primary),
                                     );
@@ -323,15 +347,15 @@ pub fn render_images_view(
                 if primary_button_enabled(ui, palette, "Pull", can_pull).clicked() {
                     image_store.start_pull(None, rt);
                 }
-                let pull_resp = ui.add(
-                    TextEdit::singleline(&mut pull_reference)
-                        .hint_text("Pull image (e.g. nginx:latest)")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(210.0)
-                        .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
-                        .align(Align2::LEFT_CENTER),
+                let (pull_resp, pull_changed) = clearable_field(
+                    ui,
+                    palette,
+                    &mut pull_reference,
+                    "Pull image (e.g. nginx:latest)",
+                    210.0,
+                    true,
                 );
-                if pull_resp.changed() {
+                if pull_changed {
                     image_store.state().pull_reference = pull_reference.clone();
                 }
                 if pull_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && can_pull {
@@ -345,17 +369,7 @@ pub fn render_images_view(
                     Some(palette.accent_cyan),
                 );
                 ui.add_space(16.0);
-                let search_w = (ui.available_width() - 16.0).clamp(120.0, 240.0);
-                if ui
-                    .add(
-                        TextEdit::singleline(&mut search_text)
-                            .hint_text("Search repositories or tags…")
-                            .desired_width(search_w)
-                            .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
-                        .align(Align2::LEFT_CENTER),
-                    )
-                    .changed()
-                {
+                if clearable_field(ui, palette, &mut search_text, "Search repositories or tags…", 240.0, false).1 {
                     image_store.state().search_text = search_text;
                 }
             }, |ui| {
@@ -372,7 +386,7 @@ pub fn render_images_view(
                         });
                     } else {
                         ui.vertical_centered(|ui| {
-                            ui.label(heading_text("No local images yet").size(17.0).color(palette.text_primary));
+                            ui.label(heading_text("No local images yet").size(18.0).color(palette.text_primary));
                             ui.add_space(6.0);
                             ui.add(
                                 egui::Label::new(
@@ -408,8 +422,6 @@ pub fn render_images_view(
                         }
                     }
                 } else {
-                    let visible_refs: Vec<String> =
-                        filtered_images.iter().map(|i| i.removal_reference()).collect();
                     let mut filter_mut = image_filter;
                     let mut bulk = None;
                     list_toolbar(
@@ -417,7 +429,7 @@ pub fn render_images_view(
                         palette,
                         &mut filter_mut,
                         true,
-                        &visible_refs,
+                        &selectable_image_refs,
                         &selected_image_refs,
                         |sel| image_store.state().selected_image_refs = sel,
                         &mut bulk,
@@ -426,14 +438,16 @@ pub fn render_images_view(
                         image_store.state().image_filter = filter_mut;
                     }
                     if bulk == Some(true) {
-                        let count = selected_image_refs.len();
-                        let in_use = images
+                        let selected: Vec<&DockerImage> = filtered_images
                             .iter()
-                            .filter(|i| i.in_use && selected_image_refs.contains(&i.removal_reference()))
-                            .count();
+                            .filter(|i| selected_image_refs.contains(&i.removal_reference()))
+                            .collect();
+                        let count = selected_image_refs.len();
+                        let in_use = selected.iter().filter(|i| i.in_use).count();
                         let mut message = format!(
-                            "{count} selected image(s) will be removed from local storage on profile '{}'.",
-                            profile.name
+                            "{count} selected image(s) will be removed from local storage on profile '{}': {}.",
+                            profile.name,
+                            name_list(selected.iter().map(|i| i.display_reference()).collect())
                         );
                         if in_use > 0 {
                             message.push_str(&format!(
@@ -454,7 +468,7 @@ pub fn render_images_view(
                         palette,
                         "SRC",
                         "No matching images",
-                        &format!("No images match the current filter '{}'.", image_store.state().search_text),
+                        &image_no_match,
                         palette.stopped_dot,
                         |ui| {
                             if secondary_button(ui, palette, "Clear filters").clicked() {
@@ -469,8 +483,7 @@ pub fn render_images_view(
                         if idx > 0 {
                             ui.separator();
                         }
-                        let is_in_flight = in_flight_ids.contains(&image.id)
-                            || in_flight_ids.contains(&image.display_reference());
+                        let is_in_flight = ImageStore::is_image_in_flight(&in_flight_ids, image);
                         render_image_row(
                             ui,
                             palette,
@@ -488,89 +501,111 @@ pub fn render_images_view(
                 }
             });
 
-            if !volumes.is_empty() {
-                ui.add_space(26.0);
-                page_card(ui, palette, &format!("Volumes ({})", volumes.len()), |ui| {
-                    let search_w = (ui.available_width() - 16.0).clamp(120.0, 240.0);
-                    if ui
-                        .add(
-                            TextEdit::singleline(&mut volume_search_text)
-                                .hint_text("Filter volumes…")
-                                .desired_width(search_w)
-                                .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
-                                .align(Align2::LEFT_CENTER),
-                        )
-                        .changed()
-                    {
-                        image_store.state().volume_search_text = volume_search_text.clone();
+            ui.add_space(26.0);
+            let volumes_title = format!(
+                "Volumes ({})",
+                count_label(filtered_volumes.len(), volumes.len(), volumes_filtered)
+            );
+            page_card(ui, palette, &volumes_title, |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if clearable_field(ui, palette, &mut volume_search_text, "Filter volumes…", 240.0, false).1 {
+                    image_store.state().volume_search_text = volume_search_text.clone();
+                }
+            }, |ui| {
+                if volumes.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        if is_loading && !has_loaded_once {
+                            ui.spinner();
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Loading volumes…").color(palette.text_secondary));
+                        } else {
+                            ui.label(heading_text("No volumes").size(18.0).color(palette.text_primary));
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new("Volumes created by containers appear here.")
+                                    .color(palette.text_secondary),
+                            );
+                        }
+                    });
+                    return;
+                }
+                let mut filter_mut = volume_filter;
+                let mut bulk = None;
+                list_toolbar(
+                    ui,
+                    palette,
+                    &mut filter_mut,
+                    capabilities.supports_volume_in_use,
+                    &selectable_volume_names,
+                    &selected_volume_names,
+                    |sel| image_store.state().selected_volume_names = sel,
+                    &mut bulk,
+                );
+                if filter_mut != volume_filter {
+                    image_store.state().volume_filter = filter_mut;
+                }
+                if bulk == Some(true) {
+                    let selected: Vec<&DockerVolume> = filtered_volumes
+                        .iter()
+                        .filter(|v| selected_volume_names.contains(&v.name))
+                        .collect();
+                    let count = selected_volume_names.len();
+                    let mut message = format!(
+                        "All data stored in the {count} selected volume(s) on profile '{}' will be permanently deleted: {}.",
+                        profile.name,
+                        name_list(selected.iter().map(|v| v.name.clone()).collect())
+                    );
+                    let in_use = selected.iter().filter(|v| v.in_use).count();
+                    if !capabilities.supports_volume_in_use {
+                        message.push_str(" Volumes still used by a container cannot be removed; they stay selected and an error is shown.");
+                    } else if in_use > 0 {
+                        message.push_str(&format!(
+                            " {in_use} of them are used by containers and cannot be removed; they stay selected and an error is shown."
+                        ));
                     }
-                }, |ui| {
-                    let visible_names: Vec<String> =
-                        filtered_volumes.iter().map(|v| v.name.clone()).collect();
-                    let mut filter_mut = volume_filter;
-                    let mut bulk = None;
-                    list_toolbar(
+                    *active_modal = Some(ActiveModal::ConfirmDestructive(bulk_confirmation(
+                        format!("Remove {count} selected volume(s)?"),
+                        message,
+                        count,
+                        &profile.name,
+                        DestructiveActionKind::BulkRemoveSelectedVolumes,
+                    )));
+                }
+                if filtered_volumes.is_empty() {
+                    empty_state(
                         ui,
                         palette,
-                        &mut filter_mut,
-                        capabilities.supports_volume_in_use,
-                        &visible_names,
-                        &selected_volume_names,
-                        |sel| image_store.state().selected_volume_names = sel,
-                        &mut bulk,
+                        "SRC",
+                        "No matching volumes",
+                        &volume_no_match,
+                        palette.stopped_dot,
+                        |ui| {
+                            if secondary_button(ui, palette, "Clear filters").clicked() {
+                                let mut st = image_store.state();
+                                st.volume_search_text.clear();
+                                st.volume_filter = UsageFilter::All;
+                            }
+                        },
                     );
-                    if filter_mut != volume_filter {
-                        image_store.state().volume_filter = filter_mut;
+                }
+                for (idx, vol) in filtered_volumes.iter().enumerate() {
+                    if idx > 0 {
+                        ui.separator();
                     }
-                    if bulk == Some(true) {
-                        let count = selected_volume_names.len();
-                        *active_modal = Some(ActiveModal::ConfirmDestructive(bulk_confirmation(
-                            format!("Remove {count} selected volume(s)?"),
-                            format!(
-                                "All data stored in the {count} selected volume(s) on profile '{}' will be permanently deleted. Volumes still used by a container cannot be removed; they stay selected and an error is shown.",
-                                profile.name
-                            ),
-                            count,
-                            &profile.name,
-                            DestructiveActionKind::BulkRemoveSelectedVolumes,
-                        )));
-                    }
-                    if filtered_volumes.is_empty() {
-                        empty_state(
-                            ui,
-                            palette,
-                            "SRC",
-                            "No matching volumes",
-                            "No volumes match the current filter.",
-                            palette.stopped_dot,
-                            |ui| {
-                                if secondary_button(ui, palette, "Clear filters").clicked() {
-                                    let mut st = image_store.state();
-                                    st.volume_search_text.clear();
-                                    st.volume_filter = UsageFilter::All;
-                                }
-                            },
-                        );
-                    }
-                    for (idx, vol) in filtered_volumes.iter().enumerate() {
-                        if idx > 0 {
-                            ui.separator();
-                        }
-                        let vol_in_flight =
-                            in_flight_ids.contains(&ImageStore::volume_in_flight_key(&vol.name));
-                        render_volume_row(
-                            ui,
-                            palette,
-                            profile,
-                            vol,
-                            vol_in_flight,
-                            selected_volume_names.contains(&vol.name),
-                            image_store,
-                            active_modal,
-                        );
-                    }
-                });
-            }
+                    let vol_in_flight =
+                        in_flight_ids.contains(&ImageStore::volume_in_flight_key(&vol.name));
+                    render_volume_row(
+                        ui,
+                        palette,
+                        profile,
+                        vol,
+                        vol_in_flight,
+                        selected_volume_names.contains(&vol.name),
+                        image_store,
+                        active_modal,
+                    );
+                }
+            });
         });
     });
 }
@@ -671,7 +706,7 @@ fn render_image_row(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let key = image.removal_reference();
-                selection_checkbox(ui, &image.display_reference(), is_selected, |checked| {
+                selection_checkbox(ui, &image.display_reference(), is_selected, !is_in_flight, |checked| {
                     let mut st = image_store.state();
                     if checked {
                         st.selected_image_refs.insert(key.clone());
@@ -816,6 +851,7 @@ fn render_image_row(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_volume_row(
     ui: &mut Ui,
     palette: &ColimaPalette,
@@ -830,7 +866,7 @@ fn render_volume_row(
         .inner_margin(Margin::symmetric(0, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                selection_checkbox(ui, &vol.name, is_selected, |checked| {
+                selection_checkbox(ui, &vol.name, is_selected, !is_in_flight, |checked| {
                     let mut st = image_store.state();
                     if checked {
                         st.selected_volume_names.insert(vol.name.clone());
@@ -896,13 +932,86 @@ fn render_volume_row(
         });
 }
 
-fn selection_checkbox(ui: &mut Ui, name: &str, selected: bool, on_change: impl FnOnce(bool)) {
+/// Disabled while an action runs on the row, so a bulk remove never counts a busy item.
+fn selection_checkbox(
+    ui: &mut Ui,
+    name: &str,
+    selected: bool,
+    enabled: bool,
+    on_change: impl FnOnce(bool),
+) {
     let mut checked = selected;
     let label = format!("Select {name}");
-    let check = ui.checkbox(&mut checked, "").on_hover_text(&label);
-    check.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, &label));
+    let check = ui
+        .add_enabled(enabled, egui::Checkbox::new(&mut checked, ""))
+        .on_hover_text(&label);
+    check.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, checked, &label));
     if check.changed() {
         on_change(checked);
+    }
+}
+
+/// Single-line field for a right-to-left row, with a clear button to its right while it has text.
+/// Esc clears it while focused. Returns the field's response and whether the text changed.
+fn clearable_field(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    text: &mut String,
+    hint: &str,
+    max_width: f32,
+    monospace: bool,
+) -> (Response, bool) {
+    let clicked =
+        !text.is_empty() && icon_button(ui, palette, UiIcon::Close, "Clear", true, None).clicked();
+    let mut edit = TextEdit::singleline(text)
+        .hint_text(hint)
+        .desired_width((ui.available_width() - 16.0).clamp(120.0, max_width))
+        .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
+        .align(Align2::LEFT_CENTER);
+    if monospace {
+        edit = edit.font(egui::TextStyle::Monospace);
+    }
+    let resp = ui.add(edit);
+    // Esc drops focus before widgets run, so a focused field sees it as `lost_focus`.
+    let escaped = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let cleared = (clicked || escaped) && !text.is_empty();
+    if cleared {
+        text.clear();
+        ui.ctx().request_repaint();
+    }
+    let changed = resp.changed() || cleared;
+    (resp, changed)
+}
+
+/// "3", or "2 of 3" while a filter is active.
+fn count_label(shown: usize, total: usize, filtered: bool) -> String {
+    if filtered {
+        format!("{shown} of {total}")
+    } else {
+        total.to_string()
+    }
+}
+
+/// Describes the active filters, e.g. `No unused images match "redis".`
+fn no_match_message(noun: &str, search: &str, usage: UsageFilter) -> String {
+    let usage = match usage {
+        UsageFilter::All => String::new(),
+        filter => format!("{} ", filter.label().to_lowercase()),
+    };
+    match search.trim() {
+        "" => format!("No {usage}{noun}."),
+        query => format!("No {usage}{noun} match \"{query}\"."),
+    }
+}
+
+/// The first five names, then "and N more".
+fn name_list(names: Vec<String>) -> String {
+    let more = names.len().saturating_sub(5);
+    let shown = names.into_iter().take(5).collect::<Vec<_>>().join(", ");
+    if more == 0 {
+        shown
+    } else {
+        format!("{shown} and {more} more")
     }
 }
 
@@ -949,11 +1058,9 @@ fn list_toolbar(
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
-            if !selected.is_empty() {
-                let label = format!("Remove ({})", selected.len());
-                if destructive_button_enabled(ui, palette, &label, true, true).clicked() {
-                    *bulk_clicked = Some(true);
-                }
+            let label = format!("Remove ({})", selected.len());
+            if destructive_button_enabled(ui, palette, &label, true, !selected.is_empty()).clicked() {
+                *bulk_clicked = Some(true);
             }
             if !visible_keys.is_empty() {
                 let all_selected = visible_keys.iter().all(|k| selected.contains(k));

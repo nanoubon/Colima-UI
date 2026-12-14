@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,8 +13,10 @@ use colima_ui::models::container::{
 use colima_ui::models::image::{
     DockerImage, DockerVolume, ImageHistoryLayer, ImageInspectInfo, SystemDiskUsage,
 };
+use colima_ui::services::cli_container_engine::CLIContainerEngine;
 use colima_ui::services::container_engine::{ContainerEngine, ContainerEngineCapabilities};
 use colima_ui::stores::image_store::{ImageStore, UsageFilter};
+use common::{MockBinaryLocator, MockRunner, load_fixture};
 
 struct StubImageEngine {
     capabilities: ContainerEngineCapabilities,
@@ -681,4 +685,60 @@ async fn bulk_remove_ignores_selected_items_hidden_by_filter() {
     let st = store.state();
     assert!(st.selected_volume_names.contains("pgdata"));
     assert!(st.selected_image_refs.contains("nginx:latest"));
+}
+
+#[tokio::test]
+async fn bulk_remove_reports_partial_success_and_skips_busy_images() {
+    let runner = MockRunner::new();
+    runner.set_run_handler(|inv| {
+        let args = &inv.arguments;
+        if args.iter().any(|a| a == "images") {
+            return Ok(load_fixture("docker-images.jsonl"));
+        }
+        if args.iter().any(|a| a == "rmi") && args.iter().any(|a| a == "postgres:16-alpine") {
+            return Err(CommandError::Failed {
+                command: "docker rmi".to_string(),
+                exit_code: 1,
+                stderr: "image is being used by a container".to_string(),
+            });
+        }
+        Ok(String::new())
+    });
+    let engine = Arc::new(CLIContainerEngine::docker(
+        "colima",
+        runner.clone(),
+        MockBinaryLocator::default_live(),
+    ));
+    let store = ImageStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine));
+    store.refresh(HashSet::new(), false).await;
+
+    let dangling = "sha256:ccc1112223334445556667778889990001112223334445556667778889990003";
+    {
+        let mut st = store.state();
+        st.selected_image_refs.extend(
+            ["nginx:1.25-alpine", "postgres:16-alpine", dangling].map(String::from),
+        );
+        // Already being removed by another action: not selectable and not counted.
+        st.in_flight_ids.insert(dangling.to_string());
+        assert_eq!(
+            st.visible_selected_image_refs(),
+            HashSet::from(["nginx:1.25-alpine", "postgres:16-alpine"].map(String::from))
+        );
+    }
+    store.remove_selected_images().await;
+
+    let removals: Vec<Vec<String>> = runner
+        .invocations()
+        .into_iter()
+        .map(|i| i.arguments)
+        .filter(|a| a.iter().any(|x| x == "rmi"))
+        .collect();
+    assert_eq!(removals.len(), 2, "{removals:?}");
+    assert!(removals.iter().all(|a| !a.contains(&dangling.to_string())));
+    let st = store.state();
+    let notice = st.last_prune_notice.clone().unwrap_or_default();
+    assert!(notice.contains("Removed 1 of 2"), "{notice}");
+    assert!(st.selected_image_refs.contains("postgres:16-alpine"));
+    assert!(!st.selected_image_refs.contains("nginx:1.25-alpine"));
 }
