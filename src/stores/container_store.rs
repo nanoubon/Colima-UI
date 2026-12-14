@@ -52,6 +52,8 @@ pub struct ContainerStoreState {
     pub selected_ids: HashSet<String>,
     pub inspected_container_id: Option<String>,
     pub inspect_info: Option<ContainerInspectInfo>,
+    /// Why the last inspect of `inspected_container_id` failed. Cleared when a new inspect starts or the selection changes.
+    pub inspect_error: Option<String>,
     pub log_lines: Vec<String>,
     pub follow_logs: bool,
     pub is_streaming_logs: bool,
@@ -206,6 +208,7 @@ impl ContainerStore {
                 selected_ids: HashSet::new(),
                 inspected_container_id: None,
                 inspect_info: None,
+                inspect_error: None,
                 log_lines: Vec::new(),
                 follow_logs: true,
                 is_streaming_logs: false,
@@ -243,6 +246,7 @@ impl ContainerStore {
                 selected_ids: HashSet::new(),
                 inspected_container_id: None,
                 inspect_info: None,
+                inspect_error: None,
                 log_lines: Vec::new(),
                 follow_logs: true,
                 is_streaming_logs: false,
@@ -297,18 +301,11 @@ impl ContainerStore {
         st.active_profile_name = normalized;
         st.config_generation += 1;
         st.has_loaded_once = false;
-        if let Some(handle) = st.log_stream_task.take() {
-            handle.abort();
-        }
-        st.active_log_stream_id = None;
-        st.is_streaming_logs = false;
+        Self::clear_inspection_locked(&mut st);
         st.containers.clear();
         st.stats_by_id.clear();
         st.stats_history.clear();
         st.selected_ids.clear();
-        st.inspected_container_id = None;
-        st.inspect_info = None;
-        st.log_lines.clear();
         st.last_error = None;
         st.last_prune_notice = None;
         drop(st);
@@ -593,11 +590,9 @@ impl ContainerStore {
     }
 
     pub async fn select_for_inspection(&self, id: Option<&str>) {
-        self.stop_log_stream();
         {
             let mut st = self.state();
-            st.log_lines.clear();
-            st.inspect_info = None;
+            Self::clear_inspection_locked(&mut st);
             st.inspected_container_id = id.map(str::to_string);
         }
         self.notify_repaint();
@@ -609,30 +604,30 @@ impl ContainerStore {
 
     pub async fn load_inspect(&self, id: &str) {
         let engine = {
-            let st = self.state();
-            match st.engine.clone() {
-                Some(e) => e,
-                None => return,
-            }
+            let mut st = self.state();
+            st.inspect_error = None;
+            st.engine.clone()
+        };
+        self.notify_repaint();
+
+        let outcome = match engine {
+            None => Err("No container engine is available for this profile.".to_string()),
+            Some(engine) => match engine.inspect_container(id).await {
+                Err(CommandError::Cancelled { .. }) => return,
+                other => other.map_err(|err| err.to_string()),
+            },
         };
 
-        match engine.inspect_container(id).await {
-            Ok(info) => {
-                let mut st = self.state();
-                if st.inspected_container_id.is_none()
-                    || st.inspected_container_id.as_deref() == Some(id)
-                {
-                    st.inspect_info = Some(info);
-                }
-                drop(st);
-                self.notify_repaint();
-            }
-            Err(CommandError::Cancelled { .. }) => {}
-            Err(err) => {
-                self.state().last_error = Some(err.to_string());
-                self.notify_repaint();
-            }
+        let mut st = self.state();
+        if st.inspected_container_id.as_deref().is_some_and(|current| current != id) {
+            return;
         }
+        match outcome {
+            Ok(info) => st.inspect_info = Some(info),
+            Err(msg) => st.inspect_error = Some(msg),
+        }
+        drop(st);
+        self.notify_repaint();
     }
 
     pub fn start_log_stream(self: &Arc<Self>, id: &str, rt: &tokio::runtime::Handle) {
@@ -869,15 +864,21 @@ impl ContainerStore {
         if let Some(ref inspected) = st.inspected_container_id
             && !valid_ids.contains(inspected.as_str())
         {
-            if let Some(handle) = st.log_stream_task.take() {
-                handle.abort();
-            }
-            st.active_log_stream_id = None;
-            st.is_streaming_logs = false;
-            st.inspected_container_id = None;
-            st.inspect_info = None;
-            st.log_lines.clear();
+            Self::clear_inspection_locked(st);
         }
+    }
+
+    /// Drops the inspected container and everything loaded for it: log stream, logs, inspect result or error.
+    fn clear_inspection_locked(st: &mut ContainerStoreState) {
+        if let Some(handle) = st.log_stream_task.take() {
+            handle.abort();
+        }
+        st.active_log_stream_id = None;
+        st.is_streaming_logs = false;
+        st.inspected_container_id = None;
+        st.inspect_info = None;
+        st.inspect_error = None;
+        st.log_lines.clear();
     }
 
     fn cleanup_removed_container(&self, id: &str) {
@@ -886,14 +887,7 @@ impl ContainerStore {
         st.stats_by_id.remove(id);
         st.stats_history.remove(id);
         if st.inspected_container_id.as_deref() == Some(id) {
-            if let Some(handle) = st.log_stream_task.take() {
-                handle.abort();
-            }
-            st.active_log_stream_id = None;
-            st.is_streaming_logs = false;
-            st.inspected_container_id = None;
-            st.inspect_info = None;
-            st.log_lines.clear();
+            Self::clear_inspection_locked(&mut st);
         }
     }
 }

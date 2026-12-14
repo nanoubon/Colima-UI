@@ -1,5 +1,8 @@
+mod common;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,8 +17,10 @@ use colima_ui::models::container::{
 use colima_ui::models::image::{
     DockerImage, DockerVolume, ImageHistoryLayer, ImageInspectInfo, SystemDiskUsage,
 };
+use colima_ui::services::cli_container_engine::CLIContainerEngine;
 use colima_ui::services::container_engine::{ContainerEngine, ContainerEngineCapabilities};
 use colima_ui::stores::container_store::{ContainerFilter, ContainerStore};
+use common::{MockBinaryLocator, MockRunner, load_fixture};
 
 struct StubContainerEngine {
     capabilities: ContainerEngineCapabilities,
@@ -609,4 +614,59 @@ async fn stale_refresh_after_profile_switch_is_dropped_and_keeps_new_spinner() {
     assert!(store.state().is_loading);
     new_refresh.await.expect("new refresh");
     assert!(!store.state().is_loading);
+}
+
+#[tokio::test]
+async fn failed_inspect_sets_panel_error_and_retry_clears_it() {
+    const ID: &str = "a1b2c3d4e5f678901234567890abcdef1234567890abcdef1234567890abcdef";
+    let inspect_fails = Arc::new(AtomicBool::new(true));
+    let fails = inspect_fails.clone();
+    let inspect_raw = load_fixture("docker-inspect.json");
+    let runner = MockRunner::new();
+    runner.set_run_handler(move |inv| {
+        if !inv.arguments.iter().any(|a| a == "inspect") {
+            return Ok(String::new());
+        }
+        if fails.load(Ordering::SeqCst) {
+            return Err(CommandError::Failed {
+                command: "docker inspect".to_string(),
+                exit_code: 1,
+                stderr: "Error: No such container".to_string(),
+            });
+        }
+        Ok(inspect_raw.clone())
+    });
+    let engine = Arc::new(CLIContainerEngine::docker(
+        "colima",
+        runner,
+        MockBinaryLocator::default_live(),
+    ));
+    let store = ContainerStore::new(Duration::from_secs(3), None);
+    store.configure(Some("default"), Some(engine));
+
+    store.select_for_inspection(Some(ID)).await;
+    {
+        let st = store.state();
+        assert!(st.inspect_info.is_none());
+        assert!(
+            st.inspect_error
+                .as_deref()
+                .is_some_and(|m| m.contains("No such container")),
+            "{:?}",
+            st.inspect_error
+        );
+        assert!(st.last_error.is_none(), "inspect errors belong to the panel, not the page banner");
+    }
+
+    store.select_for_inspection(None).await;
+    assert!(store.state().inspect_error.is_none());
+
+    store.select_for_inspection(Some(ID)).await;
+    assert!(store.state().inspect_error.is_some());
+
+    inspect_fails.store(false, Ordering::SeqCst);
+    store.load_inspect(ID).await;
+    let st = store.state();
+    assert!(st.inspect_error.is_none());
+    assert_eq!(st.inspect_info.as_ref().map(|i| i.id.as_str()), Some(ID));
 }

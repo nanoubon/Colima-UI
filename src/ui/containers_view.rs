@@ -180,12 +180,15 @@ pub fn render_containers_view(
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if secondary_button(ui, palette, "Refresh").clicked() {
+                if secondary_button_enabled(ui, palette, "Refresh", !is_loading).clicked() {
                     let store = Arc::clone(container_store);
                     rt.spawn(async move {
                         store.refresh(false).await;
                         store.refresh_stats().await;
                     });
+                }
+                if is_loading {
+                    ui.spinner();
                 }
                 if secondary_button(ui, palette, "Prune").clicked() {
                     *active_modal = Some(ActiveModal::ConfirmDestructive(
@@ -338,14 +341,7 @@ pub fn render_containers_view(
 
                         let mut search_mut = search_text.clone();
                         let search_w = if is_compact { 180.0 } else { 240.0 };
-                        if ui
-                            .add(
-                                TextEdit::singleline(&mut search_mut)
-                                    .hint_text("Filter containers…")
-                                    .margin(Margin::symmetric(12, 9))
-                                    .desired_width(search_w),
-                            )
-                            .changed()
+                        if filter_field(ui, palette, &mut search_mut, "Filter containers…", search_w)
                         {
                             container_store.state().search_text = search_mut;
                         }
@@ -396,8 +392,10 @@ pub fn render_containers_view(
 
     if containers.is_empty() {
         if is_loading && !has_loaded_once {
-            ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
                 ui.spinner();
+                ui.add_space(8.0);
                 ui.label("Loading containers…");
             });
         } else {
@@ -496,7 +494,7 @@ fn render_container_group_card(
         .iter()
         .any(|c| c.is_running() || c.is_paused());
 
-    colima_card(ui, palette, 24, None, |ui| {
+    colima_card(ui, palette, 25, None, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
@@ -691,18 +689,21 @@ fn render_container_row(
                         container_state_badge(ui, palette, container.state);
 
                         ui.vertical(|ui| {
-                            let name_resp = ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new(container.display_name())
-                                            .size(14.0)
-                                            .family(Weight::SemiBold.family())
-                                            .color(palette.text_primary),
-                                    )
-                                    .truncate()
-                                    .sense(Sense::click()),
+                            let name = container.display_name();
+                            let name_resp = ui.add(
+                                egui::Label::new(
+                                    RichText::new(&name)
+                                        .size(14.0)
+                                        .family(Weight::SemiBold.family())
+                                        .color(palette.text_primary),
                                 )
-                                .on_hover_text("Click to inspect container");
+                                .truncate()
+                                .sense(Sense::click()),
+                            );
+                            name_resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Link, true, format!("Inspect {name}"))
+                            });
+                            let name_resp = name_resp.on_hover_text(format!("{name}\nClick to inspect"));
                             if name_resp.hovered() {
                                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                             }
@@ -714,10 +715,13 @@ fn render_container_row(
                                 });
                             }
                             let short_id: String = container.id.chars().take(12).collect();
-                            let sub = if is_compact {
-                                format!("{short_id} · {}", container.image)
+                            let (sub, sub_full) = if is_compact {
+                                (
+                                    format!("{short_id} · {}", container.image),
+                                    format!("{} · {}", container.id, container.image),
+                                )
                             } else {
-                                short_id
+                                (short_id, container.id.clone())
                             };
                             ui.add(
                                 egui::Label::new(
@@ -727,12 +731,15 @@ fn render_container_row(
                                         .color(palette.text_secondary),
                                 )
                                 .truncate(),
-                            );
+                            )
+                            .on_hover_text(sub_full);
                             // Ports get their own line so they never push the row wider than its slot.
                             if container.published_ports.iter().any(|p| p.browser_url().is_some()) {
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().button_padding = Vec2::new(9.0, 3.0);
+                                    // A stopped container's chip is already drawn in muted colors; skip egui's disabled fade on top.
+                                    ui.visuals_mut().disabled_alpha = 1.0;
                                 for port in container.published_ports.iter().take(2) {
                                     if let Some(url) = port.browser_url() {
                                         let (fill, fg, border) = if container.is_running() {
@@ -752,7 +759,10 @@ fn render_container_row(
                                         .min_size(Vec2::new(0.0, 26.0));
                                         let resp = ui
                                             .add_enabled(container.is_running(), btn)
-                                            .on_hover_text(&url);
+                                            .on_hover_text(&url)
+                                            .on_disabled_hover_text(format!(
+                                                "Start the container to open {url}"
+                                            ));
                                         if container.is_running() && resp.hovered() {
                                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                         }
@@ -791,7 +801,8 @@ fn render_container_row(
                                         .color(palette.text_secondary),
                                 )
                                 .truncate(),
-                            );
+                            )
+                            .on_hover_text(status_text);
                         }
                     },
                 );
@@ -903,12 +914,17 @@ fn render_container_row(
                         }
                     });
 
+                    let can_restart = container.is_running() || container.is_paused();
                     if icon_button(
                         ui,
                         palette,
                         UiIcon::Refresh,
-                        "Restart container",
-                        !is_in_flight && (container.is_running() || container.is_paused()),
+                        if can_restart {
+                            "Restart container"
+                        } else {
+                            "Start the container to restart it"
+                        },
+                        !is_in_flight && can_restart,
                         None,
                     )
                     .clicked()
@@ -1071,12 +1087,7 @@ fn render_container_inspector(
             };
 
             ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut ui_state.log_search_text)
-                        .hint_text("Filter logs…")
-                        .margin(Margin::symmetric(12, 9))
-                        .desired_width(200.0),
-                );
+                filter_field(ui, palette, &mut ui_state.log_search_text, "Filter logs…", 200.0);
                 if ui.checkbox(&mut follow, "Follow").changed() {
                     container_store.state().follow_logs = follow;
                 }
@@ -1148,7 +1159,7 @@ fn render_container_inspector(
                                             ui.label(
                                                 RichText::new(format!("{:>3}", idx + 1))
                                                     .monospace()
-                                                    .size(11.0)
+                                                    .size(12.0)
                                                     .color(palette.console_line_number),
                                             );
                                             console_line_text(ui, palette, line);
@@ -1291,12 +1302,14 @@ fn render_container_inspector(
                 rt.spawn(async move { store.load_inspect(&cid).await });
             }
 
-            let info = {
+            let (info, inspect_error) = {
                 let st = container_store.state();
-                st.inspect_info
+                let info = st
+                    .inspect_info
                     .as_ref()
                     .filter(|i| i.id == container.id || i.id.starts_with(&container.id))
-                    .cloned()
+                    .cloned();
+                (info, st.inspect_error.clone())
             };
 
             ScrollArea::vertical().show(ui, |ui| {
@@ -1309,7 +1322,27 @@ fn render_container_inspector(
                 });
                 ui.add_space(8.0);
 
-                if let Some(info) = info {
+                if let Some(err) = inspect_error {
+                    detail_card(ui, palette, |ui| {
+                        ui.label(
+                            RichText::new("Couldn't load container details")
+                                .strong()
+                                .color(palette.destructive),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(err).size(12.0).color(palette.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(8.0);
+                        if secondary_button(ui, palette, "Retry").clicked() {
+                            let store = Arc::clone(container_store);
+                            let cid = container.id.clone();
+                            rt.spawn(async move { store.load_inspect(&cid).await });
+                        }
+                    });
+                } else if let Some(info) = info {
                     ui.label(caption_text(
                         &format!("ENVIRONMENT VARIABLES ({})", info.env.len()),
                         palette.text_secondary,
@@ -1329,7 +1362,7 @@ fn render_container_inspector(
                                             RichText::new(&env.key)
                                                 .monospace()
                                                 .strong()
-                                                .size(11.5)
+                                                .size(12.0)
                                                 .color(palette.text_primary),
                                         )
                                         .truncate(),
@@ -1371,7 +1404,7 @@ fn render_container_inspector(
                                             "••••••••"
                                         })
                                         .monospace()
-                                        .size(11.5)
+                                        .size(12.0)
                                         .color(palette.text_secondary),
                                     )
                                     .wrap(),
@@ -1423,7 +1456,7 @@ fn render_container_inspector(
                                             mount.source, mount.destination
                                         ))
                                         .monospace()
-                                        .size(11.5),
+                                        .size(12.0),
                                     )
                                     .wrap(),
                                 );
@@ -1444,7 +1477,7 @@ fn render_container_inspector(
                         } else {
                             for p in &info.ports {
                                 ui.add(
-                                    egui::Label::new(RichText::new(p).monospace().size(11.5))
+                                    egui::Label::new(RichText::new(p).monospace().size(12.0))
                                         .wrap(),
                                 );
                             }
@@ -1481,7 +1514,7 @@ fn render_container_inspector(
                                             }
                                         ))
                                         .monospace()
-                                        .size(11.5),
+                                        .size(12.0),
                                     )
                                     .wrap(),
                                 );
@@ -1498,7 +1531,7 @@ fn render_container_inspector(
             });
         }
         ContainerInspectorTab::Exec => {
-            colima_card(ui, palette, 24, None, |ui| {
+            colima_card(ui, palette, 25, None, |ui| {
                 section_header(ui, palette, "Interactive Shell", |_| {});
                 ui.add(
                     egui::Label::new(
@@ -1528,7 +1561,7 @@ fn render_container_inspector(
                         RichText::new(
                             "Start the container before opening an interactive shell.",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(palette.text_secondary),
                     );
                 }
@@ -1539,8 +1572,29 @@ fn render_container_inspector(
 
 /// Full-width white card for one inspect section.
 fn detail_card(ui: &mut Ui, palette: &ColimaPalette, add_contents: impl FnOnce(&mut Ui)) {
-    colima_card(ui, palette, 16, None, |ui| {
+    colima_card(ui, palette, 25, None, |ui| {
         ui.set_min_width(ui.available_width());
         add_contents(ui);
     });
+}
+
+/// Single-line filter field with a clear button. Esc clears it while focused. Returns true when the text changed.
+fn filter_field(ui: &mut Ui, palette: &ColimaPalette, text: &mut String, hint: &str, width: f32) -> bool {
+    let resp = ui.add(
+        TextEdit::singleline(text)
+            .hint_text(hint)
+            .margin(Margin::symmetric(12, 9))
+            .desired_width(width),
+    );
+    // A single-line TextEdit drops focus on Esc, so the Esc frame is the one where it lost focus.
+    let escaped = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if text.is_empty() {
+        return resp.changed();
+    }
+    let cleared = icon_button(ui, palette, UiIcon::Close, "Clear filter", true, None).clicked();
+    if escaped || cleared {
+        text.clear();
+        return true;
+    }
+    resp.changed()
 }
