@@ -4,6 +4,7 @@ use std::hash::Hash;
 use std::time::Duration;
 
 use egui::epaint::{Mesh, Vertex};
+use egui::widget_style::WidgetState;
 use egui::{
     Align, Button, Color32, ColorImage, CornerRadius, CursorIcon, FontFamily, FontId, Frame,
     Layout, Margin, Pos2, Rect, Response, RichText, Sense, Stroke, TextureHandle, TextureOptions,
@@ -428,23 +429,62 @@ pub fn section_header(
 /// Button height measured from the mockup header (Open Shell / Start VM / Delete).
 pub const BUTTON_HEIGHT: f32 = 36.0;
 
-/// Adds `btn` `height` tall with its label centered. egui aligns the label of a `min_size`
-/// button by the parent layout (to the top in top-aligned rows), so pad vertically instead.
-fn add_button_at_height(ui: &mut Ui, btn: Button<'_>, height: f32, font: &FontId, enabled: bool) -> Response {
-    let row = ui.ctx().fonts_mut(|f| f.row_height(font));
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding.y = ((height - row) / 2.0).max(0.0);
-        ui.add_enabled(enabled, btn)
-    })
-    .inner
+/// `fill` with some of the `label` color mixed in while hovered, and more while pressed or
+/// focused (egui's `Active` state). The mixes keep every button label at 4.5:1 or better.
+fn state_fill(fill: Color32, label: Color32, state: WidgetState) -> Color32 {
+    let mix = match state {
+        WidgetState::Hovered => 0.1,
+        WidgetState::Active => 0.2,
+        WidgetState::Inactive | WidgetState::Noninteractive => 0.0,
+    };
+    fill.lerp_to_gamma(label, mix)
+}
+
+/// Adds a button `height` tall with a state-following fill, a focus ring and the pointing-hand
+/// cursor. `Button::fill` would pin one fill for every state, so the fills go on the scope's
+/// per-state visuals. egui aligns the label of a `min_size` button by the parent layout (to the
+/// top in top-aligned rows), so vertical padding sets the height instead.
+#[allow(clippy::too_many_arguments)]
+fn add_button_at_height(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    label: &str,
+    font: FontId,
+    text_color: Color32,
+    fill: Color32,
+    stroke: Stroke,
+    radius: u8,
+    height: f32,
+    enabled: bool,
+) -> Response {
+    let row = ui.ctx().fonts_mut(|f| f.row_height(&font));
+    let resp = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.y = ((height - row) / 2.0).max(0.0);
+            let w = &mut ui.visuals_mut().widgets;
+            for (visuals, state) in [
+                (&mut w.noninteractive, WidgetState::Noninteractive),
+                (&mut w.inactive, WidgetState::Inactive),
+                (&mut w.hovered, WidgetState::Hovered),
+                (&mut w.active, WidgetState::Active),
+            ] {
+                visuals.weak_bg_fill = state_fill(fill, text_color, state);
+                visuals.bg_stroke = stroke;
+                visuals.expansion = 0.0;
+            }
+            let text = RichText::new(label).font(font).color(text_color);
+            ui.add_enabled(enabled, Button::new(text).corner_radius(CornerRadius::same(radius)))
+        })
+        .inner;
+    paint_focus_ring(ui, palette, resp.rect, &resp, radius);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp
 }
 
 fn button_font() -> FontId {
     FontId::new(14.0, Weight::SemiBold.family())
-}
-
-fn button_text(label: &str, color: Color32) -> RichText {
-    RichText::new(label).size(14.0).family(Weight::SemiBold.family()).color(color)
 }
 
 pub fn primary_button(ui: &mut Ui, palette: &ColimaPalette, label: &str) -> Response {
@@ -457,15 +497,18 @@ pub fn primary_button_enabled(
     label: &str,
     enabled: bool,
 ) -> Response {
-    let btn = Button::new(button_text(label, palette.on_accent))
-        .fill(palette.accent_button)
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(ColimaMetrics::CONTROL_RADIUS));
-    let resp = add_button_at_height(ui, btn, BUTTON_HEIGHT, &button_font(), enabled);
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    resp
+    add_button_at_height(
+        ui,
+        palette,
+        label,
+        button_font(),
+        palette.on_accent,
+        palette.accent_button,
+        Stroke::NONE,
+        ColimaMetrics::CONTROL_RADIUS,
+        BUTTON_HEIGHT,
+        enabled,
+    )
 }
 
 pub fn secondary_button(ui: &mut Ui, palette: &ColimaPalette, label: &str) -> Response {
@@ -478,15 +521,18 @@ pub fn secondary_button_enabled(
     label: &str,
     enabled: bool,
 ) -> Response {
-    let btn = Button::new(button_text(label, palette.text_primary))
-        .fill(palette.surface)
-        .stroke(Stroke::new(1.0, palette.border_strong))
-        .corner_radius(CornerRadius::same(ColimaMetrics::CONTROL_RADIUS));
-    let resp = add_button_at_height(ui, btn, BUTTON_HEIGHT, &button_font(), enabled);
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    resp
+    add_button_at_height(
+        ui,
+        palette,
+        label,
+        button_font(),
+        palette.text_primary,
+        palette.surface,
+        Stroke::new(1.0, palette.border_strong),
+        ColimaMetrics::CONTROL_RADIUS,
+        BUTTON_HEIGHT,
+        enabled,
+    )
 }
 
 pub fn destructive_button(
@@ -506,19 +552,22 @@ pub fn destructive_button_enabled(
     enabled: bool,
 ) -> Response {
     let (fill, text_color) = if prominent {
-        (palette.destructive_button, Color32::WHITE)
+        (palette.destructive_button, palette.on_destructive)
     } else {
         (palette.destructive_fill, palette.destructive)
     };
-    let btn = Button::new(button_text(label, text_color))
-        .fill(fill)
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(ColimaMetrics::CONTROL_RADIUS));
-    let resp = add_button_at_height(ui, btn, BUTTON_HEIGHT, &button_font(), enabled);
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    resp
+    add_button_at_height(
+        ui,
+        palette,
+        label,
+        button_font(),
+        text_color,
+        fill,
+        Stroke::NONE,
+        ColimaMetrics::CONTROL_RADIUS,
+        BUTTON_HEIGHT,
+        enabled,
+    )
 }
 
 pub fn copy_button(
@@ -548,14 +597,18 @@ pub fn copy_button(
         (label, palette.surface, palette.border, palette.accent_text)
     };
 
-    let btn = Button::new(RichText::new(btn_label).size(13.0).family(Weight::Medium.family()).color(text_color))
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS));
-    let resp = add_button_at_height(ui, btn, 26.0, &FontId::new(13.0, Weight::Medium.family()), true);
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
+    let resp = add_button_at_height(
+        ui,
+        palette,
+        btn_label,
+        FontId::new(13.0, Weight::Medium.family()),
+        text_color,
+        fill,
+        Stroke::new(1.0, border),
+        ColimaMetrics::PILL_RADIUS,
+        26.0,
+        true,
+    );
     if resp.clicked() {
         ui.ctx().copy_text(text_to_copy.to_string());
         ui.ctx().data_mut(|d| d.insert_temp(id, now));
@@ -627,7 +680,8 @@ pub fn caption_text(text: &str, color: Color32) -> RichText {
 /// The 29px navy square play/stop button of profile cards (sidebar and popover).
 pub fn filled_icon_button(ui: &mut Ui, palette: &ColimaPalette, icon: UiIcon, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(29.0), Sense::click());
-    ui.painter().rect_filled(rect, CornerRadius::same(8), palette.accent_button);
+    let fill = state_fill(palette.accent_button, palette.on_accent, resp.widget_state());
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     paint_icon(ui.painter(), rect.shrink(3.0), icon, palette.on_accent);
     paint_focus_ring(ui, palette, rect, &resp, 8);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -650,11 +704,12 @@ pub fn primary_icon_button(
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, BUTTON_HEIGHT), sense);
     let alpha = if enabled { 1.0 } else { 0.45 };
+    let fill = state_fill(palette.accent_button, palette.on_accent, resp.widget_state());
     let painter = ui.painter();
     painter.rect_filled(
         rect,
         CornerRadius::same(ColimaMetrics::CONTROL_RADIUS),
-        palette.accent_button.gamma_multiply(alpha),
+        fill.gamma_multiply(alpha),
     );
     let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), Vec2::splat(22.0));
     paint_icon(painter, icon_rect, icon, palette.on_accent);
@@ -681,12 +736,12 @@ pub fn status_pill(
     Frame::new()
         .fill(fill_color)
         .stroke(Stroke::new(1.0, border_color))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.add(
-                egui::Label::new(RichText::new(text).size(11.0).strong().color(text_color))
+                egui::Label::new(RichText::new(text).size(12.0).strong().color(text_color))
                     .selectable(false),
             );
         });
@@ -706,7 +761,7 @@ pub fn profile_status_badge(ui: &mut Ui, palette: &ColimaPalette, status: Profil
     };
     Frame::new()
         .fill(fill)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
         .inner_margin(Margin::symmetric(12, 4))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -739,7 +794,7 @@ pub fn container_state_badge(ui: &mut Ui, palette: &ColimaPalette, state: Contai
     };
     Frame::new()
         .fill(fill)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -1050,7 +1105,13 @@ pub fn sparkline_chart_card(
             .fold(min_top, f64::max)
             .max(0.001);
 
-        let left_pad = 54.0;
+        // Room for the widest axis label, the top one.
+        let axis_font = FontId::new(12.0, FontFamily::Monospace);
+        let left_pad = painter
+            .layout_no_wrap(format!("{max_val:.1}{unit}"), axis_font.clone(), palette.text_muted)
+            .size()
+            .x
+            + 10.0;
         let chart_rect = Rect::from_min_max(
             Pos2::new(rect.left() + left_pad, rect.top() + 8.0),
             Pos2::new(rect.right() - 6.0, rect.bottom() - 8.0),
@@ -1068,7 +1129,7 @@ pub fn sparkline_chart_card(
                 Pos2::new(chart_rect.left() - 6.0, y),
                 egui::Align2::RIGHT_CENTER,
                 format!("{label_val:.1}{unit}"),
-                FontId::new(10.0, FontFamily::Monospace),
+                axis_font.clone(),
                 palette.text_muted,
             );
         }
@@ -1126,15 +1187,19 @@ pub fn sparkline_chart_card(
                 painter.circle_filled(pt, 4.0, tint);
                 painter.circle_stroke(pt, 5.5, Stroke::new(1.5, palette.surface));
 
-                let tip_text = format!("{:.2}{unit}", values[idx]);
-                let pill_w = (tip_text.len() as f32) * 7.0 + 12.0;
+                let tip = painter.layout_no_wrap(
+                    format!("{:.2}{unit}", values[idx]),
+                    FontId::new(12.0, FontFamily::Monospace),
+                    palette.text_primary,
+                );
+                let pill_w = tip.size().x + 12.0;
                 let pill_x = pt.x.clamp(
                     chart_rect.left() + pill_w * 0.5,
                     chart_rect.right() - pill_w * 0.5,
                 );
                 let pill_rect = Rect::from_center_size(
                     Pos2::new(pill_x, chart_rect.top() + 8.0),
-                    Vec2::new(pill_w, 18.0),
+                    Vec2::new(pill_w, tip.size().y + 4.0),
                 );
                 painter.rect_filled(
                     pill_rect,
@@ -1147,13 +1212,7 @@ pub fn sparkline_chart_card(
                     Stroke::new(1.0, palette.border_strong),
                     egui::StrokeKind::Inside,
                 );
-                painter.text(
-                    pill_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    tip_text,
-                    FontId::new(10.5, FontFamily::Monospace),
-                    palette.text_primary,
-                );
+                painter.galley(pill_rect.center() - tip.size() / 2.0, tip, palette.text_primary);
             }
         } else {
             if let Some(&v) = values.first() {
@@ -1168,7 +1227,7 @@ pub fn sparkline_chart_card(
                 chart_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Collecting samples…",
-                FontId::proportional(11.5),
+                FontId::proportional(12.0),
                 palette.text_muted,
             );
         }
@@ -1192,7 +1251,7 @@ pub fn segmented_control<T: Copy + PartialEq>(
             ui.spacing_mut().interact_size.y = 28.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.spacing_mut().button_padding = Vec2::new(21.0, 3.0);
+                ui.spacing_mut().button_padding.x = 21.0;
                 for &item in items {
                     let is_selected = *selected == item;
                     let (fill, color, weight) = if is_selected {
@@ -1200,15 +1259,22 @@ pub fn segmented_control<T: Copy + PartialEq>(
                     } else {
                         (Color32::TRANSPARENT, palette.text_secondary, Weight::Medium)
                     };
-                    let btn = Button::new(RichText::new(label_fn(item)).size(14.0).family(weight.family()).color(color))
-                        .fill(fill)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-                        .min_size(Vec2::new(0.0, 28.0));
-                    let resp = ui.add(btn);
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    }
+                    let label = label_fn(item);
+                    let resp = add_button_at_height(
+                        ui,
+                        palette,
+                        label,
+                        FontId::new(14.0, weight.family()),
+                        color,
+                        fill,
+                        Stroke::NONE,
+                        ColimaMetrics::PILL_RADIUS,
+                        28.0,
+                        true,
+                    );
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::RadioButton, true, is_selected, label)
+                    });
                     if resp.clicked() {
                         *selected = item;
                         changed = true;
@@ -1268,7 +1334,7 @@ pub fn terminal_header(
                                 egui::Label::new(
                                     RichText::new(title)
                                         .monospace()
-                                        .size(11.5)
+                                        .size(12.0)
                                         .color(palette.console_title_text),
                                 )
                                 .truncate(),

@@ -75,7 +75,7 @@ fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
             ("text_secondary on surface_inset", p.text_secondary, p.surface_inset),
             ("text_muted on surface_inset", p.text_muted, p.surface_inset),
             ("on_accent on accent_button", p.on_accent, p.accent_button),
-            ("white on destructive_button", egui::Color32::WHITE, p.destructive_button),
+            ("on_destructive on destructive_button", p.on_destructive, p.destructive_button),
             ("console_title_text on console_bg", p.console_title_text, p.console_background),
             ("console_muted_text on console_bg", p.console_muted_text, p.console_background),
             ("console_line_number on console_bg", p.console_line_number, p.console_background),
@@ -392,7 +392,8 @@ fn every_ui_font_family_exists_and_maps_to_its_weight() {
 
 #[test]
 fn custom_controls_expose_screen_reader_labels() {
-    use colima_ui::ui::components::{icon_button, launchpad_tile, UiIcon};
+    use colima_ui::ui::components::{icon_button, launchpad_tile, segmented_control, UiIcon};
+    use egui::accesskit::{Role, Toggled};
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let palette = ColimaPalette::light();
@@ -400,18 +401,84 @@ fn custom_controls_expose_screen_reader_labels() {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
         ..Default::default()
     };
+    let mut tab = "Overview";
     let mut output = ctx.run_ui(input, |ui| {
         icon_button(ui, &palette, UiIcon::Refresh, "Refresh profiles", true, None);
         launchpad_tile(ui, &palette, UiIcon::Settings, "Open Shell", "Terminal SSH", true, None);
+        segmented_control(ui, &palette, &["Overview", "Logs"], &mut tab, |t| t);
     });
     output.textures_delta.clear();
     let update = output.platform_output.accesskit_update.take().expect("accesskit tree");
-    let button_labels: Vec<String> = update
-        .nodes
-        .iter()
-        .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
-        .filter_map(|(_, n)| n.label().map(str::to_owned))
-        .collect();
-    assert!(button_labels.contains(&"Refresh profiles".to_string()), "{button_labels:?}");
-    assert!(button_labels.contains(&"Open Shell".to_string()), "{button_labels:?}");
+    let labels_with = |role: Role| -> Vec<(String, Option<Toggled>)> {
+        update
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == role)
+            .filter_map(|(_, n)| n.label().map(|l| (l.to_owned(), n.toggled())))
+            .collect()
+    };
+    let buttons: Vec<String> = labels_with(Role::Button).into_iter().map(|(l, _)| l).collect();
+    assert!(buttons.contains(&"Refresh profiles".to_string()), "{buttons:?}");
+    assert!(buttons.contains(&"Open Shell".to_string()), "{buttons:?}");
+    // VoiceOver reads which segment is selected.
+    let segments = labels_with(Role::RadioButton);
+    assert!(segments.contains(&("Overview".to_string(), Some(Toggled::True))), "{segments:?}");
+    assert!(segments.contains(&("Logs".to_string(), Some(Toggled::False))), "{segments:?}");
+}
+
+#[test]
+fn filled_button_changes_fill_on_hover_and_shows_a_focus_ring() {
+    use colima_ui::ui::components::primary_button;
+    let palette = ColimaPalette::light();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(colima_ui::core::theme::font_definitions());
+    // Renders a few frames (egui styles a widget by its state in the previous frame) and returns
+    // the button's rect and the rect shapes painted over it.
+    let render = |events: Vec<egui::Event>| -> (egui::Rect, Vec<egui::epaint::RectShape>) {
+        let mut button = egui::Rect::NOTHING;
+        let mut shapes = Vec::new();
+        for events in [events, Vec::new(), Vec::new()] {
+            let input = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                button = primary_button(ui, &palette, "Start VM").rect;
+            });
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        let rects = shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Rect(r) if r.rect.intersects(button) => Some(r),
+                _ => None,
+            })
+            .collect();
+        (button, rects)
+    };
+    let fills = |rects: &[egui::epaint::RectShape]| -> Vec<egui::Color32> {
+        rects.iter().map(|r| r.fill).filter(|f| *f != egui::Color32::TRANSPARENT).collect()
+    };
+    let is_focus_ring = |r: &egui::epaint::RectShape| r.stroke.width == 2.0 && r.stroke.color == palette.accent;
+
+    let (button, idle) = render(Vec::new());
+    assert_eq!(fills(&idle), vec![palette.accent_button], "idle fill");
+    assert!(!idle.iter().any(is_focus_ring), "no focus ring before focus");
+
+    let (_, hovered) = render(vec![egui::Event::PointerMoved(button.center())]);
+    let hover_fills = fills(&hovered);
+    assert_eq!(hover_fills.len(), 1, "{hover_fills:?}");
+    assert_ne!(hover_fills[0], palette.accent_button, "hover must change the fill");
+
+    let tab = egui::Event::Key {
+        key: egui::Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (_, focused) = render(vec![egui::Event::PointerGone, tab]);
+    assert!(focused.iter().any(is_focus_ring), "focused button must draw a focus ring");
 }

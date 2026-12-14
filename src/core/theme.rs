@@ -47,6 +47,8 @@ pub struct ColimaPalette {
     pub warning_fill: Color32,
     pub destructive: Color32,
     pub destructive_button: Color32,
+    /// Text/icon color on `destructive_button` fills.
+    pub on_destructive: Color32,
     pub destructive_fill: Color32,
 
     pub text_primary: Color32,
@@ -104,6 +106,7 @@ impl ColimaPalette {
             warning_fill: Color32::from_rgb(0x47, 0x35, 0x00),
             destructive: Color32::from_rgb(0xFF, 0xB4, 0xAB),
             destructive_button: Color32::from_rgb(0xB3, 0x26, 0x1E),
+            on_destructive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             destructive_fill: Color32::from_rgb(0x5C, 0x14, 0x10),
             text_primary: Color32::from_rgb(0xE3, 0xE2, 0xE9),
             text_secondary: Color32::from_rgb(0xC3, 0xC6, 0xCF),
@@ -159,6 +162,7 @@ impl ColimaPalette {
             warning_fill: Color32::from_rgb(0xFF, 0xEB, 0xC2),
             destructive: Color32::from_rgb(0x8C, 0x1D, 0x18),
             destructive_button: Color32::from_rgb(0xBA, 0x1A, 0x1A),
+            on_destructive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             destructive_fill: Color32::from_rgb(0xF9, 0xDB, 0xD7),
             text_primary: Color32::from_rgb(0x15, 0x1B, 0x2D),
             text_secondary: Color32::from_rgb(0x43, 0x47, 0x4E),
