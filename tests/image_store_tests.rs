@@ -460,12 +460,12 @@ async fn enforces_in_flight_lock_on_removal_and_validates_tags() {
     assert!(!store.state().is_in_flight("sha256:aaa111"));
     assert_eq!(engine.remove_calls.lock().unwrap().len(), 1);
 
-    store.tag("nginx:latest", "invalid tag with spaces").await;
+    assert!(!store.tag("nginx:latest", "invalid tag with spaces").await);
     assert!(store.state().last_error.is_some());
     assert!(engine.tag_calls.lock().unwrap().is_empty());
     store.dismiss_error();
 
-    store.tag("nginx:latest", "myrepo/nginx:v1").await;
+    assert!(store.tag("nginx:latest", "myrepo/nginx:v1").await);
     assert!(store.state().last_error.is_none());
     let tags = engine.tag_calls.lock().unwrap();
     assert_eq!(tags.len(), 1);

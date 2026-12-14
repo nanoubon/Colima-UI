@@ -534,18 +534,19 @@ impl ImageStore {
         self.notify_repaint();
     }
 
-    pub async fn tag(&self, source: &str, target: &str) {
+    /// Tags `source` as `target`. Returns whether the tag command succeeded.
+    pub async fn tag(&self, source: &str, target: &str) -> bool {
         let trimmed_target = target.trim().to_string();
         if !ImageTagValidator::is_valid(&trimmed_target) {
             self.state().last_error = Some(format!("Invalid image tag reference '{target}'."));
             self.notify_repaint();
-            return;
+            return false;
         }
         let source_owned = source.to_string();
         self.run_image_action(source, |engine| async move {
             engine.tag_image(&source_owned, &trimmed_target).await
         })
-        .await;
+        .await
     }
 
     pub async fn load_inspect_and_history(&self, id: &str) {
@@ -737,7 +738,8 @@ impl ImageStore {
         }
     }
 
-    async fn run_image_action<F, Fut>(&self, id: &str, operation: F)
+    /// Runs `operation` on `id` and refreshes. Returns whether the operation itself succeeded.
+    async fn run_image_action<F, Fut>(&self, id: &str, operation: F) -> bool
     where
         F: FnOnce(Arc<dyn ContainerEngine>) -> Fut,
         Fut: std::future::Future<Output = Result<(), CommandError>>,
@@ -745,22 +747,23 @@ impl ImageStore {
         let engine = {
             let mut st = self.state();
             let Some(engine) = st.engine.clone() else {
-                return;
+                return false;
             };
             if !st.in_flight_ids.insert(id.to_string()) {
-                return;
+                return false;
             }
             engine
         };
         self.notify_repaint();
 
         let result = operation(engine).await;
+        let succeeded = result.is_ok();
         let active_refs = {
             let mut st = self.state();
             st.in_flight_ids.remove(id);
             match result {
                 Ok(()) => {}
-                Err(CommandError::Cancelled { .. }) => return,
+                Err(CommandError::Cancelled { .. }) => return false,
                 Err(err) => {
                     st.last_error = Some(err.to_string());
                 }
@@ -772,6 +775,7 @@ impl ImageStore {
             }
         };
         self.refresh(active_refs, false).await;
+        succeeded
     }
 
     /// Runs `operation` sequentially for each item (skipping items already in flight), then

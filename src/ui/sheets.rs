@@ -1043,10 +1043,7 @@ pub fn render_tag_image_sheet(
             let src = source_ref.clone();
             let tgt = trimmed.clone();
             rt.spawn(async move {
-                store.tag(&src, &tgt).await;
-                // ponytail: `tag` returns no result, so success is "no error set"; a failed refresh after a
-                // good tag keeps the sheet open. Make ImageStore::tag return bool, as run_container does.
-                let succeeded = store.state().last_error.is_none();
+                let succeeded = store.tag(&src, &tgt).await;
                 finish_submission(&slot, &ctx, succeeded);
             });
         }
