@@ -26,10 +26,10 @@ Spec: `pages/overview-mockup.png`. Code: `src/core/theme.rs` (`ColimaPalette::li
 | Gauge ring | `#296194` on `#EBEDFD` | `accent_cyan`, `surface_hover` |
 | Canvas (page) | `#FAF8FE` | `canvas_background` |
 | Sidebar | `#F2F3FE` | `shell_background` |
-| Card | `#FFFFFF`, borderless | `surface` |
+| Card | `#FFFFFF`, 1px hairline border | `surface`, `border` |
 | Inset / tile / pill | `#F2F3FE` | `surface_inset` |
 | Text | `#151B2D` / `#43474E` | `text_primary` / `text_secondary` |
-| Divider / outline | `#E5E7F1` / `#C3C7D0` | `border` / `border_strong` |
+| Divider / outline / control | `#E5E7F1` / `#C3C7D0` / `#8C93A4` | `border` / `border_strong` / `control_border` |
 | Running pill | `#DCF9E8` text `#295E48` | `running_fill` / `running_text` |
 | Stopped pill | `#EBEDFD` | `stopped_fill` |
 | Destructive tonal | `#F9DBD7` text `#8C1D18` | `destructive_fill` / `destructive` |
@@ -55,7 +55,7 @@ Dark mode mirrors these roles (accent `#A8C8FA`, canvas `#121318`, card `#1E2029
 | Radius | card 14, button 10, tile 8, pill 6 |
 | Heights | button 36, icon button 32, tabs track 36, stat card 139, tile 110 |
 
-No shadows: cards sit flat on the canvas.
+No shadows: cards sit flat on the canvas with a subtle `1px` hairline border (`border` in dark mode, `border` at 75% alpha in light mode).
 
 ## Rules
 

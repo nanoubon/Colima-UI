@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Align, Align2, CornerRadius, CursorIcon, Frame, Layout, Margin, ProgressBar, Response, RichText,
-    ScrollArea, TextEdit, Ui, Vec2,
+    Align, CornerRadius, CursorIcon, Frame, Key, Layout, Margin, ProgressBar, RichText,
+    ScrollArea, Ui, Vec2,
 };
 
 use crate::core::theme::{mono_semibold_family, ColimaMetrics, ColimaPalette, Weight};
@@ -13,9 +13,11 @@ use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::{ImageStore, UsageFilter};
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
-    caption_text, colima_card, copy_button, destructive_button_enabled, empty_state, heading_text,
-    icon_button, launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled,
-    secondary_button, secondary_button_enabled, section_header, segmented_control, status_pill, NoticeKind, UiIcon, BUTTON_HEIGHT,
+    caption_text, colima_card, compact_primary_button, compact_secondary_button, copy_button,
+    destructive_button_enabled, destructive_icon_button, empty_state, heading_text, icon_button,
+    launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled, search_input,
+    secondary_button, secondary_button_enabled, section_header, segmented_control, status_pill,
+    styled_checkbox, styled_text_input, NoticeKind, UiIcon, BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{
     ActiveModal, DestructiveActionKind, DestructiveConfirmation, ImageInspectSheetState,
@@ -83,7 +85,7 @@ pub fn render_images_view(
         empty_state(
             ui,
             palette,
-            "IMG",
+            UiIcon::Layers,
             "Start profile to manage images",
             &format!(
                 "Profile '{}' is currently {}.",
@@ -342,37 +344,51 @@ pub fn render_images_view(
             }
 
             page_card(ui, palette, "Local images", |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let can_pull = !pull_reference.trim().is_empty() && !is_pulling;
-                if primary_button_enabled(ui, palette, "Pull", can_pull).clicked() {
-                    image_store.start_pull(None, rt);
-                }
-                let (pull_resp, pull_changed) = clearable_field(
-                    ui,
-                    palette,
-                    &mut pull_reference,
-                    "Pull image (e.g. nginx:latest)",
-                    210.0,
-                    true,
-                );
-                if pull_changed {
-                    image_store.state().pull_reference = pull_reference.clone();
-                }
-                if pull_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && can_pull {
-                    image_store.start_pull(None, rt);
-                }
-                meta_chip(
-                    ui,
-                    palette,
-                    if run_context_name.is_none() { "pull" } else { "docker pull" },
-                    true,
-                    Some(palette.accent_cyan),
-                );
-                ui.add_space(16.0);
-                if clearable_field(ui, palette, &mut search_text, "Search repositories or tags…", 240.0, false).1 {
+                if search_input(ui, palette, &mut search_text, "Search repositories or tags…", 240.0, true).1 {
                     image_store.state().search_text = search_text;
                 }
             }, |ui| {
+                let can_pull = !pull_reference.trim().is_empty() && !is_pulling;
+                Frame::new()
+                    .fill(palette.surface_inset)
+                    .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+                    .inner_margin(Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if primary_button_enabled(ui, palette, "Pull", can_pull).clicked() {
+                                    image_store.start_pull(None, rt);
+                                }
+                                let clear_reserve = if pull_reference.is_empty() { 0.0 } else { 40.0 };
+                                let input_w = (ui.available_width() - clear_reserve).max(120.0);
+                                let pull_resp = styled_text_input(
+                                    ui,
+                                    palette,
+                                    &mut pull_reference,
+                                    "Pull image from registry (e.g. nginx:alpine)",
+                                    input_w,
+                                    true,
+                                );
+                                let mut pull_changed = pull_resp.changed();
+                                if !pull_reference.is_empty() {
+                                    let escaped = pull_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
+                                    let clicked = icon_button(ui, palette, UiIcon::Close, "Clear pull input", true, None).clicked();
+                                    if escaped || clicked {
+                                        pull_reference.clear();
+                                        pull_changed = true;
+                                    }
+                                }
+                                if pull_changed {
+                                    image_store.state().pull_reference = pull_reference.clone();
+                                }
+                                if pull_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && can_pull {
+                                    image_store.start_pull(None, rt);
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(12.0);
                 if is_pulling {
                     render_pull_progress(ui, palette, pull_progress.as_ref(), image_store);
                     ui.add_space(12.0);
@@ -466,7 +482,7 @@ pub fn render_images_view(
                     empty_state(
                         ui,
                         palette,
-                        "SRC",
+                        UiIcon::Filter,
                         "No matching images",
                         &image_no_match,
                         palette.stopped_dot,
@@ -507,8 +523,7 @@ pub fn render_images_view(
                 count_label(filtered_volumes.len(), volumes.len(), volumes_filtered)
             );
             page_card(ui, palette, &volumes_title, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if clearable_field(ui, palette, &mut volume_search_text, "Filter volumes…", 240.0, false).1 {
+                if search_input(ui, palette, &mut volume_search_text, "Filter volumes…", 240.0, true).1 {
                     image_store.state().volume_search_text = volume_search_text.clone();
                 }
             }, |ui| {
@@ -575,7 +590,7 @@ pub fn render_images_view(
                     empty_state(
                         ui,
                         palette,
-                        "SRC",
+                        UiIcon::Filter,
                         "No matching volumes",
                         &volume_no_match,
                         palette.stopped_dot,
@@ -705,8 +720,10 @@ fn render_image_row(
         .inner_margin(Margin::symmetric(0, 12))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.set_min_height(48.0);
+                ui.spacing_mut().item_spacing.x = 10.0;
                 let key = image.removal_reference();
-                selection_checkbox(ui, &image.display_reference(), is_selected, !is_in_flight, |checked| {
+                selection_checkbox(ui, palette, &image.display_reference(), is_selected, !is_in_flight, |checked| {
                     let mut st = image_store.state();
                     if checked {
                         st.selected_image_refs.insert(key.clone());
@@ -715,14 +732,20 @@ fn render_image_row(
                     }
                 });
                 // Two text lines (chip row + mono meta) are taller than the buttons.
-                ui.set_min_height(48.0);
-                ui.spacing_mut().item_spacing.x = 8.0;
                 // Buttons first (right to left) so they always fit; the text takes what remains.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if is_in_flight {
                         ui.spinner();
                     } else {
-                        if destructive_button_enabled(ui, palette, "Remove", false, true).clicked() {
+                        if destructive_icon_button(
+                            ui,
+                            palette,
+                            UiIcon::Trash,
+                            &format!("Remove {}", image.display_reference()),
+                            true,
+                        )
+                        .clicked()
+                        {
                             let msg = if image.in_use {
                                 format!(
                                     "Image '{}' ({}) is currently in use by one or more containers. Removing it will force-remove the tag '{}' (rmi -f); the image is deleted only if no other tags reference it.",
@@ -750,7 +773,7 @@ fn render_image_row(
                                 ),
                             ));
                         }
-                        if secondary_button(ui, palette, "Inspect").clicked() {
+                        if compact_secondary_button(ui, palette, "Inspect", true).clicked() {
                             let store = Arc::clone(image_store);
                             let id = image.id.clone();
                             rt.spawn(async move {
@@ -761,14 +784,14 @@ fn render_image_row(
                                 revealed_env_indices: Default::default(),
                             }));
                         }
-                        if secondary_button(ui, palette, "Tag").clicked() {
+                        if compact_secondary_button(ui, palette, "Tag", true).clicked() {
                             *active_modal = Some(ActiveModal::TagImage(TagImageSheetState {
                                 image: image.clone(),
                                 target_reference: String::new(),
                                 is_submitting: false,
                             }));
                         }
-                        if primary_button(ui, palette, "Run").clicked() {
+                        if compact_primary_button(ui, palette, "Run", true).clicked() {
                             let initial_image = if image.is_dangling() {
                                 image.id.clone()
                             } else {
@@ -866,7 +889,9 @@ fn render_volume_row(
         .inner_margin(Margin::symmetric(0, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                selection_checkbox(ui, &vol.name, is_selected, !is_in_flight, |checked| {
+                ui.set_min_height(BUTTON_HEIGHT);
+                ui.spacing_mut().item_spacing.x = 10.0;
+                selection_checkbox(ui, palette, &vol.name, is_selected, !is_in_flight, |checked| {
                     let mut st = image_store.state();
                     if checked {
                         st.selected_volume_names.insert(vol.name.clone());
@@ -874,13 +899,18 @@ fn render_volume_row(
                         st.selected_volume_names.remove(&vol.name);
                     }
                 });
-                ui.set_min_height(BUTTON_HEIGHT);
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if is_in_flight {
                         ui.spinner();
-                    } else if destructive_button_enabled(ui, palette, "Remove", false, true)
-                        .clicked()
+                    } else if destructive_icon_button(
+                        ui,
+                        palette,
+                        UiIcon::Trash,
+                        &format!("Remove volume {}", vol.name),
+                        true,
+                    )
+                    .clicked()
                     {
                         *active_modal = Some(ActiveModal::ConfirmDestructive(
                             DestructiveConfirmation::standard(
@@ -935,6 +965,7 @@ fn render_volume_row(
 /// Disabled while an action runs on the row, so a bulk remove never counts a busy item.
 fn selection_checkbox(
     ui: &mut Ui,
+    palette: &ColimaPalette,
     name: &str,
     selected: bool,
     enabled: bool,
@@ -942,45 +973,10 @@ fn selection_checkbox(
 ) {
     let mut checked = selected;
     let label = format!("Select {name}");
-    let check = ui
-        .add_enabled(enabled, egui::Checkbox::new(&mut checked, ""))
-        .on_hover_text(&label);
-    check.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, checked, &label));
+    let check = styled_checkbox(ui, palette, &mut checked, "", &label, enabled);
     if check.changed() {
         on_change(checked);
     }
-}
-
-/// Single-line field for a right-to-left row, with a clear button to its right while it has text.
-/// Esc clears it while focused. Returns the field's response and whether the text changed.
-fn clearable_field(
-    ui: &mut Ui,
-    palette: &ColimaPalette,
-    text: &mut String,
-    hint: &str,
-    max_width: f32,
-    monospace: bool,
-) -> (Response, bool) {
-    let clicked =
-        !text.is_empty() && icon_button(ui, palette, UiIcon::Close, "Clear", true, None).clicked();
-    let mut edit = TextEdit::singleline(text)
-        .hint_text(hint)
-        .desired_width((ui.available_width() - 16.0).clamp(120.0, max_width))
-        .min_size(Vec2::new(0.0, BUTTON_HEIGHT))
-        .align(Align2::LEFT_CENTER);
-    if monospace {
-        edit = edit.font(egui::TextStyle::Monospace);
-    }
-    let resp = ui.add(edit);
-    // Esc drops focus before widgets run, so a focused field sees it as `lost_focus`.
-    let escaped = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-    let cleared = (clicked || escaped) && !text.is_empty();
-    if cleared {
-        text.clear();
-        ui.ctx().request_repaint();
-    }
-    let changed = resp.changed() || cleared;
-    (resp, changed)
 }
 
 /// "3", or "2 of 3" while a filter is active.
@@ -1058,9 +1054,11 @@ fn list_toolbar(
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
-            let label = format!("Remove ({})", selected.len());
-            if destructive_button_enabled(ui, palette, &label, true, !selected.is_empty()).clicked() {
-                *bulk_clicked = Some(true);
+            if !selected.is_empty() {
+                let label = format!("Remove ({})", selected.len());
+                if destructive_button_enabled(ui, palette, &label, true, true).clicked() {
+                    *bulk_clicked = Some(true);
+                }
             }
             if !visible_keys.is_empty() {
                 let all_selected = visible_keys.iter().all(|k| selected.contains(k));

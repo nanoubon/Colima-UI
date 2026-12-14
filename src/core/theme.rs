@@ -35,6 +35,8 @@ pub struct ColimaPalette {
     pub surface_inset: Color32,
     pub border: Color32,
     pub border_strong: Color32,
+    /// Higher-contrast border for checkboxes and form input boundaries.
+    pub control_border: Color32,
 
     pub running_dot: Color32,
     pub running_text: Color32,
@@ -95,6 +97,7 @@ impl ColimaPalette {
             surface_inset: Color32::from_rgb(0x28, 0x2A, 0x35),
             border: Color32::from_rgb(0x2E, 0x30, 0x39),
             border_strong: Color32::from_rgb(0x4A, 0x4D, 0x57),
+            control_border: Color32::from_rgb(0x63, 0x68, 0x78),
             running_dot: Color32::from_rgb(0x7A, 0xD9, 0xA6),
             running_text: Color32::from_rgb(0xA6, 0xF2, 0xC7),
             running_fill: Color32::from_rgb(0x1E, 0x44, 0x33),
@@ -151,6 +154,7 @@ impl ColimaPalette {
             surface_inset: Color32::from_rgb(0xF2, 0xF3, 0xFE),
             border: Color32::from_rgb(0xE5, 0xE7, 0xF1),
             border_strong: Color32::from_rgb(0xC3, 0xC7, 0xD0),
+            control_border: Color32::from_rgb(0x8C, 0x93, 0xA4),
             running_dot: Color32::from_rgb(0x2E, 0x7D, 0x5B),
             running_text: Color32::from_rgb(0x29, 0x5E, 0x48),
             running_fill: Color32::from_rgb(0xDC, 0xF9, 0xE8),
@@ -387,15 +391,15 @@ pub fn apply_theme(ctx: &egui::Context, mode: AppearanceMode) -> ColimaPalette {
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text_secondary);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(ColimaMetrics::CONTROL_RADIUS);
 
-    visuals.widgets.inactive.bg_fill = palette.surface_elevated;
+    visuals.widgets.inactive.bg_fill = palette.surface;
     visuals.widgets.inactive.weak_bg_fill = palette.surface_inset;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border_strong);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, palette.text_primary);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(ColimaMetrics::CONTROL_RADIUS);
 
     visuals.widgets.hovered.bg_fill = palette.surface_hover;
     visuals.widgets.hovered.weak_bg_fill = palette.surface_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, palette.border_strong);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.25, palette.control_border);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, palette.text_primary);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(ColimaMetrics::CONTROL_RADIUS);
 
