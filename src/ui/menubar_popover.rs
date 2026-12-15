@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use egui::{Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Sense, Ui, Vec2};
+use egui::{Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
 
 use crate::core::format::format_bytes_binary;
 use crate::core::settings::AppSettings;
@@ -12,9 +12,9 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, SidebarSelection};
 use crate::ui::components::heading_text;
 use crate::ui::components::{
-    caption_text, colima_card, filled_icon_button, destructive_button_enabled, empty_state, icon_button, meta_chip,
-    notice_banner, paint_icon, primary_button, profile_status_badge, secondary_button,
-    NoticeKind, UiIcon,
+    caption_text, colima_card, destructive_button_enabled, destructive_icon_button, empty_state,
+    filled_icon_button, icon_button, meta_chip, notice_banner, paint_icon, primary_button,
+    profile_status_badge, secondary_button, NoticeKind, UiIcon,
 };
 use crate::ui::onboarding::{render_onboarding, OnboardingUiState};
 
@@ -206,7 +206,7 @@ pub fn render_menubar_popover(
                 empty_state(
                     ui,
                     palette,
-                    "VM",
+                    UiIcon::Monitor,
                     "No profiles yet",
                     "Create a Colima profile to manage Linux VMs and containers.",
                     palette.accent,
@@ -360,8 +360,9 @@ fn render_popover_profile_card(
                     Frame::new()
                         .fill(palette.surface_inset)
                         .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
-                        .inner_margin(Margin::symmetric(10, 8))
+                        .inner_margin(Margin::symmetric(10, 10))
                         .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
                             for container in running_containers.iter().take(5) {
                                 let is_stopping = profile_store
                                     .state()
@@ -370,13 +371,12 @@ fn render_popover_profile_card(
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if is_stopping {
                                             ui.spinner();
-                                        } else if icon_button(
+                                        } else if destructive_icon_button(
                                             ui,
                                             palette,
                                             UiIcon::Stop,
                                             &format!("Stop {}", container.display_name()),
                                             true,
-                                            Some(palette.destructive),
                                         )
                                         .clicked()
                                         {
@@ -388,10 +388,22 @@ fn render_popover_profile_card(
                                             });
                                         }
 
-                                        for port in container.published_ports.iter().take(1) {
+                                        let (chip_fill, chip_fg, chip_border) =
+                                            palette.chip_colors(Some(palette.accent));
+                                        for port in container.unique_browser_ports().into_iter().take(1) {
                                             if let Some(url) = port.browser_url() {
+                                                let btn = egui::Button::new(
+                                                    RichText::new(format!("{} ↗", port.label()))
+                                                        .monospace()
+                                                        .size(12.0)
+                                                        .color(chip_fg),
+                                                )
+                                                .fill(chip_fill)
+                                                .stroke(Stroke::new(1.0, chip_border))
+                                                .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
+                                                .min_size(Vec2::new(0.0, 24.0));
                                                 let btn_resp = ui
-                                                    .small_button(format!("{} ↗", port.label()))
+                                                    .add(btn)
                                                     .on_hover_text(&url);
                                                 if btn_resp.hovered() {
                                                     ui.ctx()

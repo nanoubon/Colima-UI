@@ -220,6 +220,15 @@ impl Container {
     pub fn is_paused(&self) -> bool {
         self.state == ContainerState::Paused
     }
+
+    /// Returns published ports with browser URLs, deduplicated by display label while preserving order.
+    pub fn unique_browser_ports(&self) -> Vec<&PublishedPort> {
+        let mut seen = HashSet::new();
+        self.published_ports
+            .iter()
+            .filter(|p| p.browser_url().is_some() && seen.insert(p.label()))
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]

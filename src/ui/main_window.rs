@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use egui::{
-    Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, RichText, ScrollArea,
-    Sense, Stroke, Ui, Vec2,
+    Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Pos2, Rect,
+    RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
 use crate::core::settings::{AppSettings, AppearanceMode};
@@ -75,7 +75,7 @@ pub fn render_main_window(
     if is_colima_missing {
         Frame::new()
             .fill(palette.canvas_background)
-            .inner_margin(Margin::same(16))
+            .inner_margin(Margin { left: 24, right: 24, top: 48, bottom: 24 })
             .show(ui, |ui| {
                 render_onboarding(
                     ui,
@@ -254,7 +254,7 @@ pub fn render_main_window(
                 empty_state(
                     ui,
                     palette,
-                    "VM",
+                    UiIcon::Monitor,
                     "No profiles yet",
                     "Create a Colima profile to launch Linux virtual machines, containers, and local images.",
                     palette.accent,
@@ -275,6 +275,8 @@ pub fn render_main_window(
                             palette,
                             profile,
                             profile_store,
+                            container_store,
+                            image_store,
                             &mut ui_state.profile_detail,
                             active_modal,
                             host,
@@ -317,7 +319,7 @@ pub fn render_main_window(
                 empty_state(
                     ui,
                     palette,
-                    "UI",
+                    UiIcon::Layers,
                     "Select a profile",
                     "Choose a Colima profile from the sidebar to inspect its configuration and workloads.",
                     palette.accent,
@@ -369,9 +371,26 @@ fn render_sidebar_profile_card(
         }
     };
 
-    let _ = is_current;
+    let card_stroke = if is_current {
+        Stroke::new(
+            1.5,
+            palette
+                .accent
+                .gamma_multiply(if palette.is_dark { 0.65 } else { 0.35 }),
+        )
+    } else {
+        Stroke::new(
+            1.0,
+            if palette.is_dark {
+                palette.border
+            } else {
+                palette.border.gamma_multiply(0.75)
+            },
+        )
+    };
     Frame::new()
         .fill(palette.surface)
+        .stroke(card_stroke)
         .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
         .inner_margin(Margin { left: 17, right: 16, top: 16, bottom: 12 })
         .show(ui, |ui| {
@@ -447,6 +466,7 @@ fn render_sidebar_profile_card(
             sidebar_nav_row(
                 ui,
                 palette,
+                UiIcon::Monitor,
                 "Overview",
                 SidebarSelection::Overview(profile.name.clone()),
                 current_selection,
@@ -458,6 +478,7 @@ fn render_sidebar_profile_card(
                 sidebar_nav_row(
                     ui,
                     palette,
+                    UiIcon::Cube,
                     "Containers",
                     SidebarSelection::Containers(profile.name.clone()),
                     current_selection,
@@ -468,6 +489,7 @@ fn render_sidebar_profile_card(
                 sidebar_nav_row(
                     ui,
                     palette,
+                    UiIcon::Layers,
                     "Images",
                     SidebarSelection::Images(profile.name.clone()),
                     current_selection,
@@ -500,6 +522,7 @@ fn small_outline_button(ui: &mut Ui, palette: &ColimaPalette, label: &str) -> eg
 fn sidebar_nav_row(
     ui: &mut Ui,
     palette: &ColimaPalette,
+    icon: UiIcon,
     title: &str,
     target: SidebarSelection,
     current_selection: Option<&SidebarSelection>,
@@ -511,28 +534,32 @@ fn sidebar_nav_row(
     let desired = Vec2::new(ui.available_width().max(80.0), 30.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
-    let fill = if resp.hovered() && !is_selected {
+    let fill = if is_selected {
+        if palette.is_dark {
+            palette.surface_hover
+        } else {
+            palette.surface_inset
+        }
+    } else if resp.hovered() {
         palette.surface_hover
     } else {
         egui::Color32::TRANSPARENT
     };
-    let stroke = Stroke::NONE;
 
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(7), fill);
-    if stroke != Stroke::NONE {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(7),
-            stroke,
-            egui::StrokeKind::Inside,
+    if is_selected {
+        let bar_rect = Rect::from_center_size(
+            Pos2::new(rect.left() + 3.5, rect.center().y),
+            Vec2::new(3.0, 16.0),
         );
+        painter.rect_filled(bar_rect, CornerRadius::same(2), palette.accent);
     }
 
     paint_focus_ring(ui, palette, rect, &resp, 7);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_selected, title));
 
-    let inner_rect = rect.shrink2(Vec2::new(0.0, 2.0));
+    let inner_rect = rect.shrink2(Vec2::new(8.0, 2.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(count) = badge_count {
@@ -551,11 +578,14 @@ fn sidebar_nav_row(
                 Vec2::new(rem_w, inner_rect.height()),
                 Layout::left_to_right(Align::Center),
                 |ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
                     let (color, weight) = if is_selected {
-                        (palette.accent_text, Weight::Medium)
+                        (palette.accent_text, Weight::SemiBold)
                     } else {
                         (palette.text_secondary, Weight::Regular)
                     };
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
+                    paint_icon(ui.painter(), icon_rect, icon, color);
                     ui.add(
                         egui::Label::new(RichText::new(title).size(13.0).family(weight.family()).color(color))
                             .selectable(false),

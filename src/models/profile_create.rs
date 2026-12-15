@@ -96,6 +96,16 @@ impl HostCapabilities {
             is_apple_silicon,
         }
     }
+
+    /// Most vCPUs a new profile may take.
+    pub fn max_cpu(self) -> usize {
+        self.cpu_count.max(1)
+    }
+
+    /// Most memory a new profile may take, leaving 2 GB for macOS.
+    pub fn max_memory_gb(self) -> usize {
+        self.memory_gb.saturating_sub(2).max(1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -177,7 +187,7 @@ impl ProfileCreateConfig {
             errors.push(ProfileValidationError::DuplicateName(self.name.clone()));
         }
 
-        let max_cpu = host.cpu_count.max(1);
+        let max_cpu = host.max_cpu();
         if self.cpu < 1 || self.cpu > max_cpu {
             errors.push(ProfileValidationError::InvalidCPU {
                 min: 1,
@@ -185,7 +195,7 @@ impl ProfileCreateConfig {
             });
         }
 
-        let max_memory = host.memory_gb.saturating_sub(2).max(1);
+        let max_memory = host.max_memory_gb();
         if self.memory_gb < 1 || self.memory_gb > max_memory {
             errors.push(ProfileValidationError::InvalidMemory {
                 min: 1,

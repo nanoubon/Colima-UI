@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{
-    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Popup, RichText, ScrollArea,
-    Sense, Stroke, TextEdit, Ui, Vec2,
+    Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Popup, Pos2, Rect,
+    RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
 use crate::core::format::format_bytes_binary;
@@ -13,11 +13,13 @@ use crate::models::profile::ColimaProfile;
 use crate::stores::container_store::{ContainerFilter, ContainerGroup, ContainerStore};
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
-    caption_text, colima_card, console_line_text, container_state_badge, copy_button,
-    destructive_button_enabled, empty_state, heading_text, icon_button, meta_chip, notice_banner,
-    primary_button, primary_button_enabled, secondary_button, secondary_button_enabled,
-    section_header, segmented_control, sparkline_chart_card, stat_card, terminal_header,
-    NoticeKind, UiIcon, BUTTON_HEIGHT,
+    caption_text, colima_card, compact_icon_button, compact_primary_button,
+    compact_secondary_button, console_action_button, console_copy_button, console_line_text,
+    container_state_badge, destructive_button_enabled, destructive_icon_button, empty_state,
+    heading_text, icon_button, meta_chip, notice_banner, primary_button, primary_button_enabled,
+    search_input, secondary_button, secondary_button_enabled, section_header, segmented_control,
+    sparkline_chart_card, stat_card, styled_checkbox, terminal_header, NoticeKind, UiIcon,
+    BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{ActiveModal, DestructiveActionKind, DestructiveConfirmation};
 
@@ -89,7 +91,7 @@ pub fn render_containers_view(
         empty_state(
             ui,
             palette,
-            "VM",
+            UiIcon::Monitor,
             "Start profile to manage containers",
             &format!(
                 "Profile '{}' is currently {}.",
@@ -166,6 +168,9 @@ pub fn render_containers_view(
         .map(|c| stats_by_id.get(&c.id).map(|s| s.mem_usage_bytes).unwrap_or(0))
         .sum();
 
+    let running_n = running_containers.len();
+    let inactive_n = containers.len().saturating_sub(running_n);
+
     // Page layout follows the Overview page (design-system/colima-ui/pages/overview-mockup.png).
     ui.spacing_mut().item_spacing.y = 0.0;
     let page_margin = Margin { left: 34, right: 32, top: 33, bottom: 0 };
@@ -174,18 +179,37 @@ pub fn render_containers_view(
         ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
-            ui.spacing_mut().item_spacing.x = 13.0;
+            ui.spacing_mut().item_spacing.x = 10.0;
             ui.label(heading_text("Containers").size(28.0).color(palette.text_primary));
             meta_chip(ui, palette, &profile.name, true, None);
+            if !containers.is_empty() {
+                meta_chip(
+                    ui,
+                    palette,
+                    &format!("{running_n} running"),
+                    true,
+                    if running_n > 0 {
+                        Some(palette.running_dot)
+                    } else {
+                        None
+                    },
+                );
+                if inactive_n > 0 {
+                    meta_chip(ui, palette, &format!("{inactive_n} stopped"), true, None);
+                }
+            }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if secondary_button(ui, palette, "Refresh").clicked() {
+                if secondary_button_enabled(ui, palette, "Refresh", !is_loading).clicked() {
                     let store = Arc::clone(container_store);
                     rt.spawn(async move {
                         store.refresh(false).await;
                         store.refresh_stats().await;
                     });
+                }
+                if is_loading {
+                    ui.spinner();
                 }
                 if secondary_button(ui, palette, "Prune").clicked() {
                     *active_modal = Some(ActiveModal::ConfirmDestructive(
@@ -250,56 +274,12 @@ pub fn render_containers_view(
             });
         });
 
-        if !containers.is_empty() {
-            ui.add_space(14.0);
-            let running_n = running_containers.len();
-            let inactive_n = containers.len().saturating_sub(running_n);
-            let stacks_n = groups.iter().filter(|g| g.is_compose_project).count();
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-                meta_chip(
-                    ui,
-                    palette,
-                    &format!("Running: {running_n}"),
-                    true,
-                    Some(palette.running_dot),
-                );
-                meta_chip(ui, palette, &format!("Stopped: {inactive_n}"), true, None);
-                if stacks_n > 0 {
-                    meta_chip(
-                        ui,
-                        palette,
-                        &format!("Stacks: {stacks_n}"),
-                        true,
-                        Some(palette.accent),
-                    );
-                }
-                if running_n > 0 {
-                    meta_chip(
-                        ui,
-                        palette,
-                        &format!("CPU: {total_cpu:.1}%"),
-                        true,
-                        Some(palette.accent_cyan),
-                    );
-                    if total_mem > 0 {
-                        meta_chip(
-                            ui,
-                            palette,
-                            &format!("Mem: {}", format_bytes_binary(total_mem)),
-                            true,
-                            Some(palette.memory_tint),
-                        );
-                    }
-                }
-            });
-        }
-
-        // Filter toolbar
-        ui.add_space(26.0);
+        // Filter toolbar + right-aligned telemetry summary
+        ui.add_space(20.0);
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if !filtered_containers.is_empty() {
                     let visible_ids: HashSet<String> =
                         filtered_containers.iter().map(|c| c.id.clone()).collect();
@@ -317,6 +297,24 @@ pub fn render_containers_view(
                             st.selected_ids.extend(visible_ids);
                         }
                     }
+                }
+                if running_n > 0 {
+                    if total_mem > 0 {
+                        meta_chip(
+                            ui,
+                            palette,
+                            &format!("Mem {}", format_bytes_binary(total_mem)),
+                            true,
+                            Some(palette.memory_tint),
+                        );
+                    }
+                    meta_chip(
+                        ui,
+                        palette,
+                        &format!("CPU {total_cpu:.1}%"),
+                        true,
+                        Some(palette.accent_cyan),
+                    );
                 }
 
                 let rem_w = ui.available_width().max(80.0);
@@ -337,15 +335,8 @@ pub fn render_containers_view(
                         }
 
                         let mut search_mut = search_text.clone();
-                        let search_w = if is_compact { 180.0 } else { 240.0 };
-                        if ui
-                            .add(
-                                TextEdit::singleline(&mut search_mut)
-                                    .hint_text("Filter containers…")
-                                    .margin(Margin::symmetric(12, 9))
-                                    .desired_width(search_w),
-                            )
-                            .changed()
+                        let search_w = if is_compact { 190.0 } else { 240.0 };
+                        if search_input(ui, palette, &mut search_mut, "Filter containers…", search_w, false).1
                         {
                             container_store.state().search_text = search_mut;
                         }
@@ -369,7 +360,7 @@ pub fn render_containers_view(
                 ui_state.show_prune_notice = false;
             }
         }
-        ui.add_space(26.0);
+        ui.add_space(20.0);
     });
 
     // Split workspace: right inspector + main list
@@ -381,14 +372,17 @@ pub fn render_containers_view(
             .default_size(400.0)
             .size_range(340.0..=560.0)
             .show(ui, |ui| {
-                render_container_inspector(
-                    ui,
-                    palette,
-                    &inspected,
-                    container_store,
-                    ui_state,
-                    rt,
-                );
+                colima_card(ui, palette, 22, None, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    render_container_inspector(
+                        ui,
+                        palette,
+                        &inspected,
+                        container_store,
+                        ui_state,
+                        rt,
+                    );
+                });
             });
     } else {
         ui_state.last_stream_key = None;
@@ -396,15 +390,17 @@ pub fn render_containers_view(
 
     if containers.is_empty() {
         if is_loading && !has_loaded_once {
-            ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
                 ui.spinner();
+                ui.add_space(8.0);
                 ui.label("Loading containers…");
             });
         } else {
             empty_state(
                 ui,
                 palette,
-                "BOX",
+                UiIcon::Cube,
                 "No containers yet",
                 "Pull an image and launch a container to monitor logs, CPU/memory metrics, and ports.",
                 palette.accent,
@@ -422,7 +418,7 @@ pub fn render_containers_view(
         empty_state(
             ui,
             palette,
-            "FLT",
+            UiIcon::Filter,
             "No matching containers",
             "Try adjusting your search query or status filter.",
             palette.stopped_dot,
@@ -496,17 +492,17 @@ fn render_container_group_card(
         .iter()
         .any(|c| c.is_running() || c.is_paused());
 
-    colima_card(ui, palette, 24, None, |ui| {
+    colima_card(ui, palette, 25, None, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if destructive_button_enabled(
+                if destructive_icon_button(
                     ui,
                     palette,
-                    "Remove all",
-                    false,
+                    UiIcon::Trash,
+                    &format!("Remove all containers in {}", group.title),
                     !any_in_flight,
                 )
                 .clicked()
@@ -537,7 +533,7 @@ fn render_container_group_card(
                     *active_modal = Some(ActiveModal::ConfirmDestructive(confirmation));
                 }
 
-                if secondary_button_enabled(
+                if compact_secondary_button(
                     ui,
                     palette,
                     "Stop all",
@@ -550,7 +546,7 @@ fn render_container_group_card(
                     rt.spawn(async move { store.stop_group(&grp).await });
                 }
 
-                if secondary_button_enabled(
+                if compact_secondary_button(
                     ui,
                     palette,
                     "Start all",
@@ -607,16 +603,24 @@ fn render_container_group_card(
         });
 
         if !is_collapsed {
-            ui.add_space(16.0);
+            let full_table = !is_compact && ui.available_width() >= 820.0;
+            if full_table {
+                ui.add_space(14.0);
+                render_table_header(ui, palette);
+            } else {
+                ui.add_space(10.0);
+            }
             for (idx, container) in group.containers.iter().enumerate() {
                 if idx > 0 {
-                    ui.add_space(10.0);
+                    let (line, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border);
                 }
                 render_container_row(
                     ui,
                     palette,
                     container,
-                    is_compact,
+                    full_table,
                     selected_ids.contains(&container.id),
                     in_flight_ids.contains(&container.id),
                     stats_by_id.get(&container.id),
@@ -631,12 +635,217 @@ fn render_container_group_card(
     });
 }
 
+struct ContainerColumns {
+    checkbox: Rect,
+    container: Rect,
+    ports: Option<Rect>,
+    status: Option<Rect>,
+    cpu: Option<Rect>,
+    memory: Option<Rect>,
+    actions: Rect,
+}
+
+fn compute_columns(row_rect: Rect, full_table: bool) -> ContainerColumns {
+    let inner = row_rect.shrink2(Vec2::new(10.0, 0.0));
+    let actions_w = 152.0;
+    let actions = Rect::from_min_max(
+        Pos2::new((inner.right() - actions_w).max(inner.left()), inner.top()),
+        Pos2::new(inner.right(), inner.bottom()),
+    );
+    let checkbox_w = 22.0;
+    let checkbox = Rect::from_min_max(
+        Pos2::new(inner.left(), inner.top()),
+        Pos2::new((inner.left() + checkbox_w).min(actions.left()), inner.bottom()),
+    );
+    let cont_left = checkbox.right() + 10.0;
+
+    if !full_table {
+        let container = Rect::from_min_max(
+            Pos2::new(cont_left, inner.top()),
+            Pos2::new((actions.left() - 12.0).max(cont_left + 40.0), inner.bottom()),
+        );
+        return ContainerColumns {
+            checkbox,
+            container,
+            ports: None,
+            status: None,
+            cpu: None,
+            memory: None,
+            actions,
+        };
+    }
+
+    let mem_w = 88.0;
+    let memory = Rect::from_min_max(
+        Pos2::new(actions.left() - 12.0 - mem_w, inner.top()),
+        Pos2::new(actions.left() - 12.0, inner.bottom()),
+    );
+    let cpu_w = 68.0;
+    let cpu = Rect::from_min_max(
+        Pos2::new(memory.left() - 12.0 - cpu_w, inner.top()),
+        Pos2::new(memory.left() - 12.0, inner.bottom()),
+    );
+    let status_w = 164.0;
+    let status = Rect::from_min_max(
+        Pos2::new(cpu.left() - 16.0 - status_w, inner.top()),
+        Pos2::new(cpu.left() - 16.0, inner.bottom()),
+    );
+    let ports_w = 144.0;
+    let ports = Rect::from_min_max(
+        Pos2::new(status.left() - 14.0 - ports_w, inner.top()),
+        Pos2::new(status.left() - 14.0, inner.bottom()),
+    );
+    let container = Rect::from_min_max(
+        Pos2::new(cont_left, inner.top()),
+        Pos2::new((ports.left() - 14.0).max(cont_left + 80.0), inner.bottom()),
+    );
+
+    ContainerColumns {
+        checkbox,
+        container,
+        ports: Some(ports),
+        status: Some(status),
+        cpu: Some(cpu),
+        memory: Some(memory),
+        actions,
+    }
+}
+
+fn render_table_header(ui: &mut Ui, palette: &ColimaPalette) {
+    let (header_rect, _) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+    let cols = compute_columns(header_rect, true);
+
+    let draw_col = |ui: &mut Ui, rect: Rect, text: &str, layout: Layout| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(12.0)
+                        .family(Weight::Medium.family())
+                        .extra_letter_spacing(0.7)
+                        .color(palette.text_muted),
+                )
+                .selectable(false),
+            );
+        });
+    };
+
+    let left = Layout::left_to_right(Align::Center);
+    let right = Layout::right_to_left(Align::Center);
+    draw_col(ui, cols.container, "CONTAINER", left);
+    if let Some(ports) = cols.ports {
+        draw_col(ui, ports, "PORTS", left);
+    }
+    if let Some(status) = cols.status {
+        draw_col(ui, status, "STATUS", left);
+    }
+    if let Some(cpu) = cols.cpu {
+        draw_col(ui, cpu, "CPU", right);
+    }
+    if let Some(memory) = cols.memory {
+        draw_col(ui, memory, "MEMORY", right);
+    }
+    draw_col(ui, cols.actions, "ACTIONS", right);
+
+    ui.painter().line_segment(
+        [
+            Pos2::new(header_rect.left(), header_rect.bottom()),
+            Pos2::new(header_rect.right(), header_rect.bottom()),
+        ],
+        Stroke::new(1.0, palette.border),
+    );
+}
+
+#[derive(Clone, Copy)]
+enum HealthTone {
+    Healthy,
+    Unhealthy,
+    Starting,
+}
+
+fn parse_health_and_detail(raw_status: &str) -> (Option<(&'static str, HealthTone)>, String) {
+    let trimmed = raw_status.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for (needle, label, tone) in [
+        ("(healthy)", "healthy", HealthTone::Healthy),
+        ("(unhealthy)", "unhealthy", HealthTone::Unhealthy),
+        ("(health: starting)", "starting", HealthTone::Starting),
+    ] {
+        if let Some(pos) = lower.find(needle) {
+            let mut cleaned = String::with_capacity(trimmed.len());
+            cleaned.push_str(&trimmed[..pos]);
+            cleaned.push_str(&trimmed[pos + needle.len()..]);
+            return (Some((label, tone)), cleaned.trim().to_string());
+        }
+    }
+    (None, trimmed.to_string())
+}
+
+fn container_state_colors(
+    palette: &ColimaPalette,
+    state: crate::models::container::ContainerState,
+) -> (Color32, Color32) {
+    use crate::models::container::ContainerState;
+    match state {
+        ContainerState::Running => (palette.running_dot, palette.running_text),
+        ContainerState::Paused | ContainerState::Restarting => {
+            (palette.warning_dot, palette.warning_text)
+        }
+        ContainerState::Removing | ContainerState::Dead => (palette.destructive, palette.destructive),
+        ContainerState::Exited | ContainerState::Created | ContainerState::Unknown => {
+            (palette.stopped_dot, palette.stopped_text)
+        }
+    }
+}
+
+fn render_port_chip_button(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    port: &crate::models::container::PublishedPort,
+    running: bool,
+    height: f32,
+) {
+    let Some(url) = port.browser_url() else {
+        return;
+    };
+    let (fill, fg, border) = if running {
+        palette.chip_colors(Some(palette.accent))
+    } else {
+        (palette.surface_inset, palette.text_muted, palette.border)
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(8.0, 2.0);
+        ui.visuals_mut().disabled_alpha = 1.0;
+        let btn = egui::Button::new(
+            RichText::new(format!("{} ↗", port.label()))
+                .monospace()
+                .size(12.0)
+                .color(fg),
+        )
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
+        .min_size(Vec2::new(0.0, height));
+        let resp = ui
+            .add_enabled(running, btn)
+            .on_hover_text(&url)
+            .on_disabled_hover_text(format!("Start the container to open {url}"));
+        if running && resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            let _ = open::that(&url);
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_container_row(
     ui: &mut Ui,
     palette: &ColimaPalette,
     container: &Container,
-    is_compact: bool,
+    full_table: bool,
     is_selected: bool,
     is_in_flight: bool,
     stats: Option<&crate::models::container::ContainerStats>,
@@ -648,61 +857,106 @@ fn render_container_row(
 ) {
     let row_hover_id = ui.make_persistent_id(("container_row_hover", &container.id));
     let was_hovered = ui.ctx().data(|d| d.get_temp::<bool>(row_hover_id).unwrap_or(false));
-    let row_fill = if is_inspected || was_hovered {
-        palette.surface_hover
+    let (row_rect, _) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::hover());
+
+    if is_inspected {
+        ui.painter().rect_filled(
+            row_rect.shrink(1.0),
+            CornerRadius::same(ColimaMetrics::TILE_RADIUS),
+            palette.surface_hover,
+        );
+        ui.painter().rect_stroke(
+            row_rect.shrink(1.0),
+            CornerRadius::same(ColimaMetrics::TILE_RADIUS),
+            Stroke::new(1.5, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    } else if was_hovered {
+        ui.painter().rect_filled(
+            row_rect.shrink(1.0),
+            CornerRadius::same(ColimaMetrics::TILE_RADIUS),
+            palette.surface_hover.gamma_multiply(0.65),
+        );
+    }
+
+    let cols = compute_columns(row_rect, full_table);
+
+    // 1. Checkbox column
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(cols.checkbox)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            let mut checked = is_selected;
+            let select_label = format!("Select {}", container.display_name());
+            let check = styled_checkbox(ui, palette, &mut checked, "", &select_label, true);
+            if check.changed() {
+                let mut st = container_store.state();
+                if checked {
+                    st.selected_ids.insert(container.id.clone());
+                } else {
+                    st.selected_ids.remove(&container.id);
+                }
+            }
+        },
+    );
+
+    // 2. Container name + image/id column
+    let name = container.display_name();
+    let short_id: String = container.id.chars().take(8).collect();
+    let browser_ports = container.unique_browser_ports();
+    let (dot_color, state_text_color) = container_state_colors(palette, container.state);
+    let (health, status_detail_raw) = parse_health_and_detail(&container.status);
+    let status_detail = if status_detail_raw.is_empty() {
+        container.state.label().to_string()
     } else {
-        palette.surface_inset
-    };
-    let row_stroke = if is_inspected {
-        Stroke::new(1.0, palette.accent_text)
-    } else {
-        Stroke::NONE
+        status_detail_raw
     };
 
-    let frame_resp = Frame::new()
-        .fill(row_fill)
-        .stroke(row_stroke)
-        .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let right_w = if is_compact { 190.0 } else { 390.0 };
-            let left_w = (ui.available_width() - right_w).max(140.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 0.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        let mut checked = is_selected;
-                        let select_label = format!("Select {}", container.display_name());
-                        let check = ui.checkbox(&mut checked, "").on_hover_text(&select_label);
-                        check.widget_info(|| {
-                            egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, &select_label)
-                        });
-                        if check.changed() {
-                            let mut st = container_store.state();
-                            if checked {
-                                st.selected_ids.insert(container.id.clone());
-                            } else {
-                                st.selected_ids.remove(&container.id);
-                            }
-                        }
-
-                        container_state_badge(ui, palette, container.state);
-
-                        ui.vertical(|ui| {
-                            let name_resp = ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new(container.display_name())
-                                            .size(14.0)
-                                            .family(Weight::SemiBold.family())
-                                            .color(palette.text_primary),
-                                    )
-                                    .truncate()
-                                    .sense(Sense::click()),
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(cols.container)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if !full_table {
+                let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().circle_filled(dot_rect.center(), 4.0, dot_color);
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let reserve_port = if !full_table && !browser_ports.is_empty() {
+                        84.0
+                    } else {
+                        0.0
+                    };
+                    let name_w = (ui.available_width() - reserve_port).max(60.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(name_w, 20.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            let name_resp = ui.add(
+                                egui::Label::new(
+                                    RichText::new(&name)
+                                        .size(14.0)
+                                        .family(Weight::SemiBold.family())
+                                        .color(palette.text_primary),
                                 )
-                                .on_hover_text("Click to inspect container");
+                                .truncate()
+                                .sense(Sense::click()),
+                            );
+                            name_resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Link,
+                                    true,
+                                    format!("Inspect {name}"),
+                                )
+                            });
+                            let name_resp =
+                                name_resp.on_hover_text(format!("{name}\nClick to inspect"));
                             if name_resp.hovered() {
                                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                             }
@@ -713,265 +967,413 @@ fn render_container_row(
                                     store.select_for_inspection(Some(&cid)).await;
                                 });
                             }
-                            let short_id: String = container.id.chars().take(12).collect();
-                            let sub = if is_compact {
-                                format!("{short_id} · {}", container.image)
-                            } else {
-                                short_id
-                            };
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(sub)
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(palette.text_secondary),
-                                )
-                                .truncate(),
+                        },
+                    );
+                    if !full_table && let Some(first_port) = browser_ports.first() {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            render_port_chip_button(
+                                ui,
+                                palette,
+                                first_port,
+                                container.is_running(),
+                                22.0,
                             );
-                            // Ports get their own line so they never push the row wider than its slot.
-                            if container.published_ports.iter().any(|p| p.browser_url().is_some()) {
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().button_padding = Vec2::new(9.0, 3.0);
-                                for port in container.published_ports.iter().take(2) {
-                                    if let Some(url) = port.browser_url() {
-                                        let (fill, fg, border) = if container.is_running() {
-                                            palette.chip_colors(Some(palette.accent))
-                                        } else {
-                                            (palette.surface, palette.text_muted, palette.border)
-                                        };
-                                        let btn = egui::Button::new(
-                                            RichText::new(format!("{} ↗", port.label()))
-                                                .monospace()
-                                                .size(12.0)
-                                                .color(fg),
-                                        )
-                                        .fill(fill)
-                                        .stroke(Stroke::new(1.0, border))
-                                        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-                                        .min_size(Vec2::new(0.0, 26.0));
-                                        let resp = ui
-                                            .add_enabled(container.is_running(), btn)
-                                            .on_hover_text(&url);
-                                        if container.is_running() && resp.hovered() {
-                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                        }
-                                        if resp.clicked() {
-                                            let _ = open::that(&url);
-                                        }
-                                    }
-                                }
-                                });
-                            }
                         });
-
-                        if !is_compact {
-                            let max_img_w = (ui.available_width() * 0.45).max(80.0);
-                            ui.allocate_ui(Vec2::new(max_img_w, 24.0), |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&container.image)
-                                            .monospace()
-                                            .size(12.0)
-                                            .color(palette.text_secondary),
-                                    )
-                                    .truncate(),
-                                )
-                                .on_hover_text(&container.image);
-                            });
-                            let status_text = if container.status.is_empty() {
-                                container.state.label()
-                            } else {
-                                &container.status
-                            };
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(status_text)
-                                        .size(13.0)
-                                        .color(palette.text_secondary),
-                                )
-                                .truncate(),
-                            );
-                        }
-                    },
-                );
-
-                let actions_size = Vec2::new(ui.available_width(), BUTTON_HEIGHT);
-                ui.allocate_ui_with_layout(actions_size, Layout::right_to_left(Align::Center), |ui| {
-                    let more = icon_button(ui, palette, UiIcon::MoreHoriz, "More actions", true, None);
-                    Popup::menu(&more).show(|ui| {
-                        if container.is_running() {
-                            if ui.button("Pause").clicked() {
-                                let store = Arc::clone(container_store);
-                                let cid = container.id.clone();
-                                rt.spawn(async move { store.pause(&cid).await });
-                                ui.close();
-                            }
-                        } else if container.is_paused()
-                            && ui.button("Unpause").clicked()
-                        {
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            rt.spawn(async move { store.unpause(&cid).await });
-                            ui.close();
-                        }
-
-                        if ui
-                            .add_enabled(container.is_running(), egui::Button::new("Shell"))
-                            .clicked()
-                        {
-                            container_store.open_shell(&container.id);
-                            ui.close();
-                        }
-
-                        if ui.button("Logs").clicked() {
-                            ui_state.inspector_tab = ContainerInspectorTab::Logs;
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            let rt_clone = rt.clone();
-                            rt.spawn(async move {
-                                store.select_for_inspection(Some(&cid)).await;
-                                store.start_log_stream(&cid, &rt_clone);
-                            });
-                            ui.close();
-                        }
-                        if ui.button("Inspect").clicked() {
-                            ui_state.inspector_tab = ContainerInspectorTab::Inspect;
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            rt.spawn(async move { store.select_for_inspection(Some(&cid)).await });
-                            ui.close();
-                        }
-                        if ui.button("Stats").clicked() {
-                            ui_state.inspector_tab = ContainerInspectorTab::Stats;
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            rt.spawn(async move { store.select_for_inspection(Some(&cid)).await });
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui
-                            .add_enabled(
-                                container.is_running() || container.is_paused(),
-                                egui::Button::new(RichText::new("Kill").color(palette.destructive)),
-                            )
-                            .clicked()
-                        {
-                            *active_modal = Some(ActiveModal::ConfirmDestructive(
-                                DestructiveConfirmation::standard(
-                                    format!("Kill {}?", container.display_name()),
-                                    format!(
-                                        "This sends SIGKILL to stop '{}' immediately without graceful shutdown.",
-                                        container.display_name()
-                                    ),
-                                    "Kill",
-                                    DestructiveActionKind::KillContainer {
-                                        id: container.id.clone(),
-                                    },
-                                ),
-                            ));
-                            ui.close();
-                        }
-                        if ui
-                            .button(RichText::new("Remove").color(palette.destructive))
-                            .clicked()
-                        {
-                            let should_force = container.is_running() || container.is_paused();
-                            let msg = if should_force {
-                                format!(
-                                    "Container '{}' is active and will be force-removed (rm -f). Any unpersisted container state will be lost.",
-                                    container.display_name()
-                                )
-                            } else {
-                                format!(
-                                    "Container '{}' and its writable layer will be permanently removed.",
-                                    container.display_name()
-                                )
-                            };
-                            *active_modal = Some(ActiveModal::ConfirmDestructive(
-                                DestructiveConfirmation::standard(
-                                    format!("Remove {}?", container.display_name()),
-                                    msg,
-                                    "Remove",
-                                    DestructiveActionKind::RemoveContainer {
-                                        id: container.id.clone(),
-                                        force: should_force,
-                                    },
-                                ),
-                            ));
-                            ui.close();
-                        }
-                    });
-
-                    if icon_button(
-                        ui,
-                        palette,
-                        UiIcon::Refresh,
-                        "Restart container",
-                        !is_in_flight && (container.is_running() || container.is_paused()),
-                        None,
-                    )
-                    .clicked()
-                    {
-                        let store = Arc::clone(container_store);
-                        let cid = container.id.clone();
-                        rt.spawn(async move { store.restart(&cid).await });
-                    }
-
-                    if is_in_flight {
-                        ui.spinner();
-                    } else if container.is_running() {
-                        if destructive_button_enabled(ui, palette, "Stop", false, true).clicked() {
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            rt.spawn(async move { store.stop(&cid).await });
-                        }
-                    } else if container.is_paused() {
-                        if primary_button(ui, palette, "Unpause").clicked() {
-                            let store = Arc::clone(container_store);
-                            let cid = container.id.clone();
-                            rt.spawn(async move { store.unpause(&cid).await });
-                        }
-                    } else if primary_button(ui, palette, "Start").clicked() {
-                        let store = Arc::clone(container_store);
-                        let cid = container.id.clone();
-                        rt.spawn(async move { store.start(&cid).await });
-                    }
-
-                    if !is_compact {
-                        let mem_str = if container.is_running() {
-                            stats
-                                .filter(|s| !s.mem_usage_raw.is_empty())
-                                .map(|s| s.mem_usage_raw.as_str())
-                                .unwrap_or("—")
-                        } else {
-                            "—"
-                        };
-                        let cpu_str = if container.is_running() {
-                            stats
-                                .map(|s| format!("{:.1}%", s.cpu_percent))
-                                .unwrap_or_else(|| "—".to_string())
-                        } else {
-                            "—".to_string()
-                        };
-                        ui.label(
-                            RichText::new(mem_str)
-                                .monospace()
-                                .size(13.0)
-                                .color(palette.text_secondary),
-                        );
-                        ui.label(
-                            RichText::new(cpu_str)
-                                .monospace()
-                                .size(13.0)
-                                .color(palette.text_secondary),
-                        );
                     }
                 });
-            });
-        });
 
-    let now_hovered = ui.rect_contains_pointer(frame_resp.response.rect);
+                let sub_text = if full_table {
+                    format!("{} · {short_id}", container.image)
+                } else {
+                    format!("{} · {status_detail}", container.image)
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(sub_text)
+                            .monospace()
+                            .size(12.0)
+                            .color(palette.text_secondary),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(format!("{}\nID: {}", container.image, container.id));
+            });
+        },
+    );
+
+    // 3. Ports column (full table)
+    if let Some(ports_rect) = cols.ports {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(ports_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(first_port) = browser_ports.first() {
+                    render_port_chip_button(
+                        ui,
+                        palette,
+                        first_port,
+                        container.is_running(),
+                        24.0,
+                    );
+                    if browser_ports.len() > 1 {
+                        let rest = browser_ports.len() - 1;
+                        let all_list = browser_ports
+                            .iter()
+                            .map(|p| p.label())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let btn = egui::Button::new(
+                            RichText::new(format!("+{rest}"))
+                                .monospace()
+                                .size(12.0)
+                                .color(palette.text_secondary),
+                        )
+                        .fill(palette.surface_inset)
+                        .stroke(Stroke::new(1.0, palette.border))
+                        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
+                        .min_size(Vec2::new(26.0, 24.0));
+                        let more_ports = ui.add(btn);
+                        more_ports.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                format!("Show {rest} more ports"),
+                            )
+                        });
+                        if more_ports.hovered() {
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        let more_ports = more_ports.on_hover_text(all_list);
+                        Popup::menu(&more_ports).show(|ui| {
+                            for port in &browser_ports {
+                                if let Some(url) = port.browser_url()
+                                    && ui
+                                        .add_enabled(
+                                            container.is_running(),
+                                            egui::Button::new(format!("{} ↗", port.label())),
+                                        )
+                                        .clicked()
+                                {
+                                    let _ = open::that(&url);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                } else {
+                    ui.label(
+                        RichText::new("—")
+                            .monospace()
+                            .size(13.0)
+                            .color(palette.text_muted),
+                    );
+                }
+            },
+        );
+    }
+
+    // 4. Status column (full table)
+    if let Some(status_rect) = cols.status {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(status_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                        ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(container.state.label())
+                                    .size(13.0)
+                                    .family(Weight::Medium.family())
+                                    .color(state_text_color),
+                            )
+                            .selectable(false),
+                        );
+                        if let Some((health_label, tone)) = health {
+                            let (fill, fg) = match tone {
+                                HealthTone::Healthy => (palette.running_fill, palette.running_text),
+                                HealthTone::Unhealthy => {
+                                    (palette.destructive_fill, palette.destructive)
+                                }
+                                HealthTone::Starting => (palette.warning_fill, palette.warning_text),
+                            };
+                            Frame::new()
+                                .fill(fill)
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(6, 1))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(health_label).size(12.0).color(fg),
+                                        )
+                                        .selectable(false),
+                                    );
+                                });
+                        }
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&status_detail)
+                                .size(12.0)
+                                .color(palette.text_secondary),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&container.status);
+                });
+            },
+        );
+    }
+
+    // 5. CPU column (full table, right-aligned)
+    if let Some(cpu_rect) = cols.cpu {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(cpu_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                let (cpu_str, cpu_color) = if container.is_running() {
+                    if let Some(s) = stats {
+                        let color = if s.cpu_percent >= 1.0 {
+                            palette.text_primary
+                        } else {
+                            palette.text_secondary
+                        };
+                        (format!("{:.1}%", s.cpu_percent), color)
+                    } else {
+                        ("—".to_string(), palette.text_muted)
+                    }
+                } else {
+                    ("—".to_string(), palette.text_muted)
+                };
+                ui.label(
+                    RichText::new(cpu_str)
+                        .monospace()
+                        .size(13.0)
+                        .color(cpu_color),
+                );
+            },
+        );
+    }
+
+    // 6. Memory column (full table, right-aligned)
+    if let Some(mem_rect) = cols.memory {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(mem_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                let (mem_str, mem_color, mem_tip) = if container.is_running() {
+                    if let Some(s) = stats {
+                        let used = if s.mem_usage_bytes > 0 {
+                            format_bytes_binary(s.mem_usage_bytes)
+                        } else {
+                            s.mem_usage_raw
+                                .split('/')
+                                .next()
+                                .map(str::trim)
+                                .filter(|v| !v.is_empty())
+                                .unwrap_or("—")
+                                .to_string()
+                        };
+                        let color = if used == "—" {
+                            palette.text_muted
+                        } else {
+                            palette.text_primary
+                        };
+                        let tip = if !s.mem_usage_raw.is_empty() {
+                            Some(format!("{} ({:.1}% of limit)", s.mem_usage_raw, s.mem_percent))
+                        } else {
+                            None
+                        };
+                        (used, color, tip)
+                    } else {
+                        ("—".to_string(), palette.text_muted, None)
+                    }
+                } else {
+                    ("—".to_string(), palette.text_muted, None)
+                };
+                let resp = ui.add(
+                    egui::Label::new(
+                        RichText::new(mem_str)
+                            .monospace()
+                            .size(13.0)
+                            .color(mem_color),
+                    )
+                    .truncate(),
+                );
+                if let Some(tip) = mem_tip {
+                    resp.on_hover_text(tip);
+                }
+            },
+        );
+    }
+
+    // 7. Actions column (right-aligned, uniform 30px height)
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(cols.actions)
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().button_padding = Vec2::new(14.0, 4.0);
+            let more =
+                compact_icon_button(ui, palette, UiIcon::MoreHoriz, "More actions", true, None);
+            Popup::menu(&more).show(|ui| {
+                if container.is_running() {
+                    if ui.button("Pause").clicked() {
+                        let store = Arc::clone(container_store);
+                        let cid = container.id.clone();
+                        rt.spawn(async move { store.pause(&cid).await });
+                        ui.close();
+                    }
+                } else if container.is_paused()
+                    && ui.button("Unpause").clicked()
+                {
+                    let store = Arc::clone(container_store);
+                    let cid = container.id.clone();
+                    rt.spawn(async move { store.unpause(&cid).await });
+                    ui.close();
+                }
+
+                if ui
+                    .add_enabled(container.is_running(), egui::Button::new("Shell"))
+                    .clicked()
+                {
+                    container_store.open_shell(&container.id);
+                    ui.close();
+                }
+
+                if ui.button("Logs").clicked() {
+                    ui_state.inspector_tab = ContainerInspectorTab::Logs;
+                    let store = Arc::clone(container_store);
+                    let cid = container.id.clone();
+                    let rt_clone = rt.clone();
+                    rt.spawn(async move {
+                        store.select_for_inspection(Some(&cid)).await;
+                        store.start_log_stream(&cid, &rt_clone);
+                    });
+                    ui.close();
+                }
+                if ui.button("Inspect").clicked() {
+                    ui_state.inspector_tab = ContainerInspectorTab::Inspect;
+                    let store = Arc::clone(container_store);
+                    let cid = container.id.clone();
+                    rt.spawn(async move { store.select_for_inspection(Some(&cid)).await });
+                    ui.close();
+                }
+                if ui.button("Stats").clicked() {
+                    ui_state.inspector_tab = ContainerInspectorTab::Stats;
+                    let store = Arc::clone(container_store);
+                    let cid = container.id.clone();
+                    rt.spawn(async move { store.select_for_inspection(Some(&cid)).await });
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        container.is_running() || container.is_paused(),
+                        egui::Button::new(RichText::new("Kill").color(palette.destructive)),
+                    )
+                    .clicked()
+                {
+                    *active_modal = Some(ActiveModal::ConfirmDestructive(
+                        DestructiveConfirmation::standard(
+                            format!("Kill {}?", container.display_name()),
+                            format!(
+                                "This sends SIGKILL to stop '{}' immediately without graceful shutdown.",
+                                container.display_name()
+                            ),
+                            "Kill",
+                            DestructiveActionKind::KillContainer {
+                                id: container.id.clone(),
+                            },
+                        ),
+                    ));
+                    ui.close();
+                }
+                if ui
+                    .button(RichText::new("Remove").color(palette.destructive))
+                    .clicked()
+                {
+                    let should_force = container.is_running() || container.is_paused();
+                    let msg = if should_force {
+                        format!(
+                            "Container '{}' is active and will be force-removed (rm -f). Any unpersisted container state will be lost.",
+                            container.display_name()
+                        )
+                    } else {
+                        format!(
+                            "Container '{}' and its writable layer will be permanently removed.",
+                            container.display_name()
+                        )
+                    };
+                    *active_modal = Some(ActiveModal::ConfirmDestructive(
+                        DestructiveConfirmation::standard(
+                            format!("Remove {}?", container.display_name()),
+                            msg,
+                            "Remove",
+                            DestructiveActionKind::RemoveContainer {
+                                id: container.id.clone(),
+                                force: should_force,
+                            },
+                        ),
+                    ));
+                    ui.close();
+                }
+            });
+
+            let can_restart = container.is_running() || container.is_paused();
+            if compact_icon_button(
+                ui,
+                palette,
+                UiIcon::Refresh,
+                if can_restart {
+                    "Restart container"
+                } else {
+                    "Start the container to restart it"
+                },
+                !is_in_flight && can_restart,
+                None,
+            )
+            .clicked()
+            {
+                let store = Arc::clone(container_store);
+                let cid = container.id.clone();
+                rt.spawn(async move { store.restart(&cid).await });
+            }
+
+            if is_in_flight {
+                ui.spinner();
+            } else if container.is_running() {
+                if compact_secondary_button(ui, palette, "Stop", true).clicked() {
+                    let store = Arc::clone(container_store);
+                    let cid = container.id.clone();
+                    rt.spawn(async move { store.stop(&cid).await });
+                }
+            } else if container.is_paused() {
+                if compact_primary_button(ui, palette, "Unpause", true).clicked() {
+                    let store = Arc::clone(container_store);
+                    let cid = container.id.clone();
+                    rt.spawn(async move { store.unpause(&cid).await });
+                }
+            } else if compact_primary_button(ui, palette, "Start", true).clicked() {
+                let store = Arc::clone(container_store);
+                let cid = container.id.clone();
+                rt.spawn(async move { store.start(&cid).await });
+            }
+        },
+    );
+
+    let now_hovered = ui.rect_contains_pointer(row_rect);
     ui.ctx().data_mut(|d| d.insert_temp(row_hover_id, now_hovered));
 }
 
@@ -1071,13 +1473,9 @@ fn render_container_inspector(
             };
 
             ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut ui_state.log_search_text)
-                        .hint_text("Filter logs…")
-                        .margin(Margin::symmetric(12, 9))
-                        .desired_width(200.0),
-                );
-                if ui.checkbox(&mut follow, "Follow").changed() {
+                search_input(ui, palette, &mut ui_state.log_search_text, "Filter logs…", 200.0, true);
+                ui.add_space(6.0);
+                if styled_checkbox(ui, palette, &mut follow, "Follow", "Follow logs", true).changed() {
                     container_store.state().follow_logs = follow;
                 }
             });
@@ -1094,7 +1492,7 @@ fn render_container_inspector(
                         &format!("{} · stdout/stderr", container.display_name()),
                         is_streaming,
                         |ui| {
-                            if secondary_button_enabled(
+                            if console_action_button(
                                 ui,
                                 palette,
                                 "Clear",
@@ -1110,7 +1508,7 @@ fn render_container_inspector(
                                     .map(|s| s.as_str())
                                     .collect::<Vec<_>>()
                                     .join("\n");
-                                copy_button(
+                                console_copy_button(
                                     ui,
                                     palette,
                                     ("ctr_logs_copy", &container.id),
@@ -1118,7 +1516,7 @@ fn render_container_inspector(
                                     &joined,
                                 );
                             } else {
-                                secondary_button_enabled(ui, palette, "Copy", false);
+                                console_action_button(ui, palette, "Copy", false);
                             }
                         },
                     );
@@ -1148,7 +1546,7 @@ fn render_container_inspector(
                                             ui.label(
                                                 RichText::new(format!("{:>3}", idx + 1))
                                                     .monospace()
-                                                    .size(11.0)
+                                                    .size(12.0)
                                                     .color(palette.console_line_number),
                                             );
                                             console_line_text(ui, palette, line);
@@ -1180,7 +1578,7 @@ fn render_container_inspector(
                     empty_state(
                         ui,
                         palette,
-                        "STS",
+                        UiIcon::Activity,
                         "Container is stopped",
                         "Start the container to stream real-time CPU, memory, and I/O telemetry.",
                         palette.stopped_dot,
@@ -1291,12 +1689,14 @@ fn render_container_inspector(
                 rt.spawn(async move { store.load_inspect(&cid).await });
             }
 
-            let info = {
+            let (info, inspect_error) = {
                 let st = container_store.state();
-                st.inspect_info
+                let info = st
+                    .inspect_info
                     .as_ref()
                     .filter(|i| i.id == container.id || i.id.starts_with(&container.id))
-                    .cloned()
+                    .cloned();
+                (info, st.inspect_error.clone())
             };
 
             ScrollArea::vertical().show(ui, |ui| {
@@ -1309,7 +1709,27 @@ fn render_container_inspector(
                 });
                 ui.add_space(8.0);
 
-                if let Some(info) = info {
+                if let Some(err) = inspect_error {
+                    detail_card(ui, palette, |ui| {
+                        ui.label(
+                            RichText::new("Couldn't load container details")
+                                .strong()
+                                .color(palette.destructive),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(err).size(12.0).color(palette.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(8.0);
+                        if secondary_button(ui, palette, "Retry").clicked() {
+                            let store = Arc::clone(container_store);
+                            let cid = container.id.clone();
+                            rt.spawn(async move { store.load_inspect(&cid).await });
+                        }
+                    });
+                } else if let Some(info) = info {
                     ui.label(caption_text(
                         &format!("ENVIRONMENT VARIABLES ({})", info.env.len()),
                         palette.text_secondary,
@@ -1329,7 +1749,7 @@ fn render_container_inspector(
                                             RichText::new(&env.key)
                                                 .monospace()
                                                 .strong()
-                                                .size(11.5)
+                                                .size(12.0)
                                                 .color(palette.text_primary),
                                         )
                                         .truncate(),
@@ -1371,7 +1791,7 @@ fn render_container_inspector(
                                             "••••••••"
                                         })
                                         .monospace()
-                                        .size(11.5)
+                                        .size(12.0)
                                         .color(palette.text_secondary),
                                     )
                                     .wrap(),
@@ -1423,7 +1843,7 @@ fn render_container_inspector(
                                             mount.source, mount.destination
                                         ))
                                         .monospace()
-                                        .size(11.5),
+                                        .size(12.0),
                                     )
                                     .wrap(),
                                 );
@@ -1444,7 +1864,7 @@ fn render_container_inspector(
                         } else {
                             for p in &info.ports {
                                 ui.add(
-                                    egui::Label::new(RichText::new(p).monospace().size(11.5))
+                                    egui::Label::new(RichText::new(p).monospace().size(12.0))
                                         .wrap(),
                                 );
                             }
@@ -1481,7 +1901,7 @@ fn render_container_inspector(
                                             }
                                         ))
                                         .monospace()
-                                        .size(11.5),
+                                        .size(12.0),
                                     )
                                     .wrap(),
                                 );
@@ -1498,7 +1918,7 @@ fn render_container_inspector(
             });
         }
         ContainerInspectorTab::Exec => {
-            colima_card(ui, palette, 24, None, |ui| {
+            colima_card(ui, palette, 25, None, |ui| {
                 section_header(ui, palette, "Interactive Shell", |_| {});
                 ui.add(
                     egui::Label::new(
@@ -1528,7 +1948,7 @@ fn render_container_inspector(
                         RichText::new(
                             "Start the container before opening an interactive shell.",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(palette.text_secondary),
                     );
                 }
@@ -1539,7 +1959,7 @@ fn render_container_inspector(
 
 /// Full-width white card for one inspect section.
 fn detail_card(ui: &mut Ui, palette: &ColimaPalette, add_contents: impl FnOnce(&mut Ui)) {
-    colima_card(ui, palette, 16, None, |ui| {
+    colima_card(ui, palette, 25, None, |ui| {
         ui.set_min_width(ui.available_width());
         add_contents(ui);
     });

@@ -183,6 +183,7 @@ fn render_all_scenes() {
         }
 
         app.profile_store.state().sidebar_selection = Some(SidebarSelection::Containers("default".into()));
+        failures.extend(render(&format!("containers-full-{suffix}"), WINDOW, |ui| app.render_root_ui(ui)));
         let first = app.container_store.state().containers[0].id.clone();
         app.rt.block_on(app.container_store.select_for_inspection(Some(&first)));
         failures.extend(render(&format!("containers-{suffix}"), WINDOW, |ui| app.render_root_ui(ui)));

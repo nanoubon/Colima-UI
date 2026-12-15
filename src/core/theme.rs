@@ -35,6 +35,8 @@ pub struct ColimaPalette {
     pub surface_inset: Color32,
     pub border: Color32,
     pub border_strong: Color32,
+    /// Higher-contrast border for checkboxes and form input boundaries.
+    pub control_border: Color32,
 
     pub running_dot: Color32,
     pub running_text: Color32,
@@ -47,6 +49,8 @@ pub struct ColimaPalette {
     pub warning_fill: Color32,
     pub destructive: Color32,
     pub destructive_button: Color32,
+    /// Text/icon color on `destructive_button` fills.
+    pub on_destructive: Color32,
     pub destructive_fill: Color32,
 
     pub text_primary: Color32,
@@ -93,6 +97,7 @@ impl ColimaPalette {
             surface_inset: Color32::from_rgb(0x28, 0x2A, 0x35),
             border: Color32::from_rgb(0x2E, 0x30, 0x39),
             border_strong: Color32::from_rgb(0x4A, 0x4D, 0x57),
+            control_border: Color32::from_rgb(0x63, 0x68, 0x78),
             running_dot: Color32::from_rgb(0x7A, 0xD9, 0xA6),
             running_text: Color32::from_rgb(0xA6, 0xF2, 0xC7),
             running_fill: Color32::from_rgb(0x1E, 0x44, 0x33),
@@ -104,6 +109,7 @@ impl ColimaPalette {
             warning_fill: Color32::from_rgb(0x47, 0x35, 0x00),
             destructive: Color32::from_rgb(0xFF, 0xB4, 0xAB),
             destructive_button: Color32::from_rgb(0xB3, 0x26, 0x1E),
+            on_destructive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             destructive_fill: Color32::from_rgb(0x5C, 0x14, 0x10),
             text_primary: Color32::from_rgb(0xE3, 0xE2, 0xE9),
             text_secondary: Color32::from_rgb(0xC3, 0xC6, 0xCF),
@@ -148,6 +154,7 @@ impl ColimaPalette {
             surface_inset: Color32::from_rgb(0xF2, 0xF3, 0xFE),
             border: Color32::from_rgb(0xE5, 0xE7, 0xF1),
             border_strong: Color32::from_rgb(0xC3, 0xC7, 0xD0),
+            control_border: Color32::from_rgb(0x8C, 0x93, 0xA4),
             running_dot: Color32::from_rgb(0x2E, 0x7D, 0x5B),
             running_text: Color32::from_rgb(0x29, 0x5E, 0x48),
             running_fill: Color32::from_rgb(0xDC, 0xF9, 0xE8),
@@ -159,6 +166,7 @@ impl ColimaPalette {
             warning_fill: Color32::from_rgb(0xFF, 0xEB, 0xC2),
             destructive: Color32::from_rgb(0x8C, 0x1D, 0x18),
             destructive_button: Color32::from_rgb(0xBA, 0x1A, 0x1A),
+            on_destructive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             destructive_fill: Color32::from_rgb(0xF9, 0xDB, 0xD7),
             text_primary: Color32::from_rgb(0x15, 0x1B, 0x2D),
             text_secondary: Color32::from_rgb(0x43, 0x47, 0x4E),
@@ -383,15 +391,15 @@ pub fn apply_theme(ctx: &egui::Context, mode: AppearanceMode) -> ColimaPalette {
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text_secondary);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(ColimaMetrics::CONTROL_RADIUS);
 
-    visuals.widgets.inactive.bg_fill = palette.surface_elevated;
+    visuals.widgets.inactive.bg_fill = palette.surface;
     visuals.widgets.inactive.weak_bg_fill = palette.surface_inset;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border_strong);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, palette.text_primary);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(ColimaMetrics::CONTROL_RADIUS);
 
     visuals.widgets.hovered.bg_fill = palette.surface_hover;
     visuals.widgets.hovered.weak_bg_fill = palette.surface_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, palette.border_strong);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.25, palette.control_border);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, palette.text_primary);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(ColimaMetrics::CONTROL_RADIUS);
 
