@@ -14,7 +14,7 @@ use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
 use crate::ui::components::heading_text;
 use crate::ui::components::{
-    colima_card, command_preview_box_single_line, compact_secondary_button,
+    colima_card, compact_secondary_button,
     console_copy_button, console_line_text, copy_button, destructive_button_enabled,
     launchpad_tile, meta_chip, notice_banner, primary_button_enabled, primary_icon_button,
     profile_status_badge, resource_gauge_card, secondary_button_enabled, secondary_icon_button,
@@ -600,21 +600,32 @@ fn render_overview_tab(
                             ui.add_space(12.0);
 
                             // Grouped key-value endpoint table
-                            let mut endpoints: Vec<(&'static str, String)> = vec![
-                                ("DOCKER CONTEXT", ctx_name.clone()),
-                                ("DOCKER SOCKET", socket_path.clone()),
+                            // Copying the socket gives the shell export that points docker at it.
+                            let socket_copy = if status
+                                .and_then(|s| s.docker_socket.as_deref())
+                                .is_some_and(|s| !s.is_empty())
+                            {
+                                format!("export DOCKER_HOST=\"unix://{}\"", expand_home(&socket_path))
+                            } else {
+                                socket_path.clone()
+                            };
+                            // (label, shown value, copied text)
+                            let mut endpoints: Vec<(&'static str, String, String)> = vec![
+                                ("DOCKER CONTEXT", ctx_name.clone(), ctx_name.clone()),
+                                ("DOCKER SOCKET", socket_path.clone(), socket_copy),
                             ];
                             if let Some(addr) = status
                                 .and_then(|s| s.address.as_deref())
                                 .or(profile.address.as_deref())
                                 && !addr.is_empty()
                             {
-                                endpoints.push(("VM IP ADDRESS", addr.to_string()));
+                                endpoints.push(("VM IP ADDRESS", addr.to_string(), addr.to_string()));
                             }
                             if let Some(csock) = status.and_then(|s| s.containerd_socket.as_deref())
                                 && !csock.is_empty()
                             {
-                                endpoints.push(("CONTAINERD", display_socket_path(csock)));
+                                let path = display_socket_path(csock);
+                                endpoints.push(("CONTAINERD", path.clone(), path));
                             }
 
                             Frame::new()
@@ -624,7 +635,7 @@ fn render_overview_tab(
                                 .inner_margin(Margin::symmetric(14, 4))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    for (idx, (label, value)) in endpoints.iter().enumerate() {
+                                    for (idx, (label, value, copy)) in endpoints.iter().enumerate() {
                                         if idx > 0 {
                                             let (line, _) = ui.allocate_exact_size(
                                                 Vec2::new(ui.available_width(), 1.0),
@@ -636,27 +647,9 @@ fn render_overview_tab(
                                                 palette.border,
                                             );
                                         }
-                                        endpoint_kv_row(ui, palette, label, value);
+                                        endpoint_kv_row(ui, palette, label, value, copy);
                                     }
                                 });
-
-                            if status
-                                .and_then(|s| s.docker_socket.as_deref())
-                                .is_some_and(|s| !s.is_empty())
-                            {
-                                ui.add_space(10.0);
-                                let display_cmd = format!("export DOCKER_HOST=\"unix://{socket_path}\"");
-                                let full_cmd = format!(
-                                    "export DOCKER_HOST=\"unix://{}\"",
-                                    expand_home(&socket_path)
-                                );
-                                command_preview_box_single_line(
-                                    ui,
-                                    palette,
-                                    &display_cmd,
-                                    &full_cmd,
-                                );
-                            }
                         });
                     },
                 );
@@ -808,7 +801,7 @@ fn mini_spec_tile(
 }
 
 /// Single-line aligned endpoint key-value row with a trailing Copy button.
-fn endpoint_kv_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str) {
+fn endpoint_kv_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str, copy: &str) {
     ui.horizontal(|ui| {
         ui.set_min_height(36.0);
         ui.spacing_mut().item_spacing.x = 10.0;
@@ -829,7 +822,7 @@ fn endpoint_kv_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &st
             },
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            copy_button(ui, palette, ("endpoint_copy", label, value), "Copy", value);
+            copy_button(ui, palette, ("endpoint_copy", label, value), "Copy", copy);
             let val_w = (ui.available_width() - 8.0).max(80.0);
             ui.allocate_ui_with_layout(
                 Vec2::new(val_w, 36.0),
