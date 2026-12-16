@@ -301,8 +301,8 @@ fn show_sheet(
             if !resizable {
                 ui.set_width(width);
             }
-            ui.label(RichText::new(title).size(18.0).family(Weight::SemiBold.family()));
-            ui.add_space(18.0);
+            ui.label(RichText::new(title).size(20.0).family(Weight::SemiBold.family()));
+            ui.add_space(16.0);
             add_contents(ui);
         })
         .map(|ir| ir.response.layer_id)
@@ -407,7 +407,7 @@ fn inset_group<R>(ui: &mut Ui, palette: &ColimaPalette, add_contents: impl FnOnc
         .inner
 }
 
-/// Section title (18 SemiBold) with optional right-aligned controls, spaced like the mockup cards.
+/// Section title (15 SemiBold, under the 20pt sheet title) with optional right-aligned controls, spaced like the mockup cards.
 fn sheet_section(ui: &mut Ui, palette: &ColimaPalette, title: &str, right: impl FnOnce(&mut Ui)) {
     ui.add_space(22.0);
     section_header(ui, palette, title, right);
@@ -1370,6 +1370,8 @@ pub fn render_settings_sheet(
 ) -> bool {
     let mut should_close = false;
 
+    // Scrolls so the Done footer stays on screen in short windows.
+    ScrollArea::vertical().max_height(sheet_scroll_height(ui)).show(ui, |ui| {
     inset_group(ui, palette, |ui| {
         ui.horizontal(|ui| {
             brand_mark(ui, palette, 38.0);
@@ -1487,6 +1489,7 @@ pub fn render_settings_sheet(
             .size(13.0)
             .color(palette.text_secondary),
     );
+    });
 
     sheet_footer(ui, |ui| {
         if primary_button(ui, palette, "Done").clicked() {

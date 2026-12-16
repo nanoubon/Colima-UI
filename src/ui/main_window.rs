@@ -12,7 +12,7 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
-use crate::ui::components::{caption_text, filled_icon_button, paint_focus_ring, paint_icon};
+use crate::ui::components::{caption_text, compact_icon_button, paint_focus_ring, paint_icon};
 use crate::ui::components::{
     empty_state, icon_button, meta_chip, notice_banner, primary_button,
     NoticeKind, UiIcon,
@@ -371,47 +371,45 @@ fn render_sidebar_profile_card(
         }
     };
 
-    let card_stroke = if is_current {
-        Stroke::new(
-            1.5,
-            palette
-                .accent
-                .gamma_multiply(if palette.is_dark { 0.65 } else { 0.35 }),
-        )
+    // Only the selected profile gets a card; the others are quiet rows.
+    let (fill, stroke) = if is_current {
+        (palette.surface, Stroke::new(1.0, palette.border))
     } else {
-        Stroke::new(
-            1.0,
-            if palette.is_dark {
-                palette.border
-            } else {
-                palette.border.gamma_multiply(0.75)
-            },
-        )
+        (egui::Color32::TRANSPARENT, Stroke::NONE)
     };
     Frame::new()
-        .fill(palette.surface)
-        .stroke(card_stroke)
-        .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
-        .inner_margin(Margin { left: 17, right: 16, top: 16, bottom: 12 })
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+        .inner_margin(Margin { left: 12, right: 8, top: 8, bottom: 8 })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width(ui.available_width() - 30.0);
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(29.0);
-                        let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
-                        ui.painter().circle_filled(dot_rect.left_center() + Vec2::new(3.5, 0.0), 3.5, dot_color);
-                        ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                ui.set_min_height(28.0);
+                let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
+                ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
+                ui.add_space(8.0);
+                let action_w = 32.0;
+                let chip_w = if profile.runtime.as_deref().is_some_and(|r| !r.is_empty()) { 92.0 } else { 0.0 };
+                ui.allocate_ui_with_layout(
+                    Vec2::new((ui.available_width() - action_w - chip_w).max(40.0), 28.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
                         let name_resp = ui
                             .add(
                                 egui::Label::new(
-                                    RichText::new(&profile.name).size(17.0).family(Weight::SemiBold.family()).color(palette.text_primary),
+                                    RichText::new(&profile.name)
+                                        .size(14.0)
+                                        .family(Weight::SemiBold.family())
+                                        .color(palette.text_primary),
                                 )
                                 .truncate()
                                 .sense(Sense::click()),
                             )
                             .on_hover_text(&profile.name);
+                        name_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Link, true, format!("Show {}", profile.name))
+                        });
                         if name_resp.hovered() {
                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                         }
@@ -419,24 +417,19 @@ fn render_sidebar_profile_card(
                             profile_store.state().sidebar_selection =
                                 Some(SidebarSelection::Overview(profile.name.clone()));
                         }
-                        if let Some(ref rt_name) = profile.runtime
-                            && !rt_name.is_empty()
-                        {
-                            ui.add_space(8.0);
-                            meta_chip(ui, palette, rt_name, true, None);
-                        }
-                    });
-                });
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if is_in_flight {
-                        ui.spinner();
+                        ui.add_sized(Vec2::splat(28.0), egui::Spinner::new());
                     } else if profile.is_running() {
-                        if filled_icon_button(ui, palette, UiIcon::Stop, "Stop profile").clicked() {
+                        if compact_icon_button(ui, palette, UiIcon::Stop, "Stop profile", true, Some(palette.accent)).clicked() {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.stop(&pname).await });
                         }
-                    } else if filled_icon_button(ui, palette, UiIcon::Play, "Start profile").clicked() {
+                    } else if compact_icon_button(ui, palette, UiIcon::Play, "Start profile", true, Some(palette.accent)).clicked() {
                         {
                             let mut st = profile_store.state();
                             st.sidebar_selection = Some(SidebarSelection::Overview(profile.name.clone()));
@@ -446,20 +439,35 @@ fn render_sidebar_profile_card(
                         let pname = profile.name.clone();
                         rt.spawn(async move { store.start(&pname).await });
                     }
+                    if let Some(ref rt_name) = profile.runtime
+                        && !rt_name.is_empty()
+                    {
+                        meta_chip(ui, palette, rt_name, false, None);
+                    }
                 });
             });
-            let summary = hardware_summary(profile);
+            let mut summary = hardware_summary(profile);
+            if !profile.is_running() {
+                summary = if summary.is_empty() {
+                    profile.status.as_str().to_string()
+                } else {
+                    format!("{} · {summary}", profile.status.as_str())
+                };
+            }
             if !summary.is_empty() {
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(summary).size(13.0).family(mono_semibold_family()).color(palette.text_secondary),
-                    )
-                    .wrap(),
-                );
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(summary).size(12.0).color(palette.text_secondary))
+                            .truncate(),
+                    );
+                });
+            }
+            if !is_current {
+                return;
             }
 
-            ui.add_space(14.0);
+            ui.add_space(8.0);
             let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border);
             ui.add_space(4.0);

@@ -76,6 +76,15 @@ fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
             ("text_muted on surface_inset", p.text_muted, p.surface_inset),
             ("on_accent on accent_button", p.on_accent, p.accent_button),
             ("on_destructive on destructive_button", p.on_destructive, p.destructive_button),
+            ("text_primary on field_fill", p.text_primary, p.field_fill),
+            ("text_primary on canvas", p.text_primary, p.canvas_background),
+            ("text_secondary on canvas", p.text_secondary, p.canvas_background),
+            ("disabled_text on disabled_fill", p.disabled_text, p.disabled_fill),
+            ("accent_text on surface", p.accent_text, p.surface),
+            ("running_text on running_fill", p.running_text, p.running_fill),
+            ("warning_text on warning_fill", p.warning_text, p.warning_fill),
+            ("stopped_text on stopped_fill", p.stopped_text, p.stopped_fill),
+            ("destructive on destructive_fill", p.destructive, p.destructive_fill),
             ("console_title_text on console_bg", p.console_title_text, p.console_background),
             ("console_muted_text on console_bg", p.console_muted_text, p.console_background),
             ("console_line_number on console_bg", p.console_line_number, p.console_background),
@@ -92,6 +101,13 @@ fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
                 "[{mode_name}] {label} contrast {ratio:.2}:1 is below 4.5:1 ({fg:?} on {bg:?})"
             );
         }
+
+        let selected_bg = composite_over(p.sidebar_selected_fill, p.shell_background);
+        let ratio = contrast_ratio(p.text_primary, selected_bg);
+        assert!(
+            ratio >= 4.5,
+            "[{mode_name}] text_primary on selected sidebar row contrast {ratio:.2}:1 is below 4.5:1"
+        );
 
         let chip_tints = [
             ("default", None),
@@ -344,25 +360,30 @@ fn headless_ui_renders_all_views_and_modals_in_dark_and_light_modes() {
 }
 
 #[test]
-fn sukhumvit_is_primary_proportional_font_when_installed() {
+fn sf_pro_is_primary_font_with_sukhumvit_thai_fallback() {
     let fonts = colima_ui::core::theme::font_definitions();
     let proportional = &fonts.families[&egui::FontFamily::Proportional];
-    if std::path::Path::new("/System/Library/Fonts/Supplemental/SukhumvitSet.ttc").exists() {
+    let sf_path = std::path::Path::new("/System/Library/Fonts/SFNS.ttf");
+    let sukhumvit_path = std::path::Path::new("/System/Library/Fonts/Supplemental/SukhumvitSet.ttc");
+    if sf_path.exists() {
+        assert_eq!(proportional[0], "sf-pro");
+        assert_ne!(fonts.font_data["sf-pro"].tweak.coords, Default::default(), "SF Pro regular must pin the wght axis");
+    } else if sukhumvit_path.exists() {
         assert_eq!(proportional[0], "sukhumvit");
-        assert_eq!(fonts.font_data["sukhumvit"].index, 2);
-        assert_eq!(fonts.families[&colima_ui::core::theme::bold_family()][0], "sukhumvit-bold");
-        assert_eq!(fonts.font_data["sukhumvit-bold"].index, 5);
-        // Renders Thai text without panicking.
-        let ctx = egui::Context::default();
-        ctx.set_fonts(fonts);
-        run_frame(&ctx, egui::vec2(400.0, 200.0), |ui| {
-            ui.label("โปรไฟล์ Colima กำลังทำงาน");
-            ui.label(colima_ui::ui::components::heading_text("โปรไฟล์ Colima"));
-        });
-    } else {
-        assert!(!proportional.iter().any(|f| f == "sukhumvit"));
-        assert!(fonts.families.contains_key(&colima_ui::core::theme::bold_family()));
     }
+    if sukhumvit_path.exists() {
+        assert!(proportional.iter().any(|f| f == "sukhumvit"), "Thai fallback missing: {proportional:?}");
+        assert_eq!(fonts.font_data["sukhumvit"].index, 2);
+        assert_eq!(fonts.font_data["sukhumvit-bold"].index, 5);
+        assert!(fonts.families[&colima_ui::core::theme::bold_family()].iter().any(|f| f == "sukhumvit-bold"));
+    }
+    // Renders Thai text without panicking, on the default and on the bold family.
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts);
+    run_frame(&ctx, egui::vec2(400.0, 200.0), |ui| {
+        ui.label("โปรไฟล์ Colima กำลังทำงาน");
+        ui.label(colima_ui::ui::components::heading_text("โปรไฟล์ Colima"));
+    });
 }
 
 #[test]
@@ -378,10 +399,16 @@ fn every_ui_font_family_exists_and_maps_to_its_weight() {
     ] {
         assert!(!fonts.families[&family].is_empty(), "{family:?} has no fonts");
     }
-    if std::path::Path::new("/System/Library/Fonts/Supplemental/SukhumvitSet.ttc").exists() {
-        let first = |w: Weight| fonts.families[&w.family()][0].clone();
-        assert_eq!(fonts.font_data[&first(Weight::Medium)].index, 3);
-        assert_eq!(fonts.font_data[&first(Weight::SemiBold)].index, 4);
+    let sf_exists = std::path::Path::new("/System/Library/Fonts/SFNS.ttf").exists();
+    let first = |w: Weight| fonts.families[&w.family()][0].clone();
+    if sf_exists {
+        assert_eq!(first(Weight::Regular), "sf-pro");
+        assert_eq!(first(Weight::Medium), "sf-pro-medium");
+        assert_eq!(first(Weight::SemiBold), "sf-pro-semibold");
+        assert_eq!(first(Weight::Bold), "sf-pro-bold");
+        // Each weight family pins its own wght axis value.
+        let coords = |w: Weight| fonts.font_data[w.sf_name()].tweak.coords.clone();
+        assert_ne!(coords(Weight::Regular), coords(Weight::Bold));
     }
     if std::path::Path::new("/System/Library/Fonts/SFNSMono.ttf").exists() {
         assert_eq!(fonts.families[&egui::FontFamily::Monospace][0], "sf-mono");

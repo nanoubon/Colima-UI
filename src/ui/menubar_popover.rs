@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use egui::{Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
+use egui::{Align, ComboBox, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Sense, Ui, Vec2};
 
 use crate::core::format::format_bytes_binary;
 use crate::core::settings::AppSettings;
@@ -14,7 +14,7 @@ use crate::ui::components::heading_text;
 use crate::ui::components::{
     caption_text, colima_card, destructive_button_enabled, destructive_icon_button, empty_state,
     filled_icon_button, icon_button, meta_chip, notice_banner, paint_icon, primary_button,
-    profile_status_badge, secondary_button, NoticeKind, UiIcon,
+    port_chip, profile_status_badge, secondary_button, NoticeKind, UiIcon,
 };
 use crate::ui::onboarding::{render_onboarding, OnboardingUiState};
 
@@ -62,6 +62,7 @@ pub fn render_menubar_popover(
     if is_colima_missing {
         Frame::new()
             .fill(palette.canvas_background)
+            .inner_margin(Margin::same(16))
             .show(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
                     render_onboarding(ui, palette, profile_store, settings, onboarding_state, rt);
@@ -282,16 +283,23 @@ fn render_popover_profile_card(
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&profile.name)
-                                        .size(16.0)
-                                        .family(Weight::SemiBold.family())
-                                        .color(palette.text_primary),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&profile.name);
+                            // Truncate within what the badge leaves, so a long name can't push it onto the buttons.
+                            let name_w = (ui.available_width() - 100.0).max(40.0);
+                            ui.scope(
+                                |ui| {
+                                    ui.set_max_width(name_w);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&profile.name)
+                                                .size(16.0)
+                                                .family(Weight::SemiBold.family())
+                                                .color(palette.text_primary),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&profile.name);
+                                },
+                            );
                             profile_status_badge(ui, palette, profile.status);
                         },
                     );
@@ -320,7 +328,7 @@ fn render_popover_profile_card(
             if !summary.is_empty() {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(summary).size(13.0).family(mono_semibold_family()).color(palette.text_secondary),
+                        RichText::new(summary).size(12.0).color(palette.text_secondary),
                     )
                     .wrap(),
                 );
@@ -338,8 +346,19 @@ fn render_popover_profile_card(
                         None,
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // The list stops at 5, so the link carries the full count.
+                        let label = if running_containers.len() > 5 {
+                            format!("Show all {}", running_containers.len())
+                        } else {
+                            "Show all".to_string()
+                        };
                         if ui
-                            .link(RichText::new("Show all ›").size(13.0).family(Weight::Medium.family()))
+                            .link(
+                                RichText::new(label)
+                                    .size(13.0)
+                                    .family(Weight::Medium.family())
+                                    .color(palette.accent_text),
+                            )
                             .clicked()
                         {
                             profile_store.state().sidebar_selection =
@@ -388,31 +407,8 @@ fn render_popover_profile_card(
                                             });
                                         }
 
-                                        let (chip_fill, chip_fg, chip_border) =
-                                            palette.chip_colors(Some(palette.accent));
                                         for port in container.unique_browser_ports().into_iter().take(1) {
-                                            if let Some(url) = port.browser_url() {
-                                                let btn = egui::Button::new(
-                                                    RichText::new(format!("{} ↗", port.label()))
-                                                        .monospace()
-                                                        .size(12.0)
-                                                        .color(chip_fg),
-                                                )
-                                                .fill(chip_fill)
-                                                .stroke(Stroke::new(1.0, chip_border))
-                                                .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-                                                .min_size(Vec2::new(0.0, 24.0));
-                                                let btn_resp = ui
-                                                    .add(btn)
-                                                    .on_hover_text(&url);
-                                                if btn_resp.hovered() {
-                                                    ui.ctx()
-                                                        .set_cursor_icon(CursorIcon::PointingHand);
-                                                }
-                                                if btn_resp.clicked() {
-                                                    let _ = open::that(&url);
-                                                }
-                                            }
+                                            port_chip(ui, palette, port, true, 22.0);
                                         }
 
                                         let rem_w = ui.available_width().max(70.0);

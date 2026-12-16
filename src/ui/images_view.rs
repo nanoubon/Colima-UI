@@ -225,7 +225,7 @@ pub fn render_images_view(
                     });
                 }
 
-                let prune = secondary_button(ui, palette, "Prune ▾");
+                let prune = secondary_button(ui, palette, "Prune…");
                 egui::Popup::menu(&prune).show(|ui| {
                     if ui
                         .button("Prune dangling images")
@@ -716,9 +716,7 @@ fn render_image_row(
     active_modal: &mut Option<ActiveModal>,
     rt: &tokio::runtime::Handle,
 ) {
-    Frame::new()
-        .inner_margin(Margin::symmetric(0, 12))
-        .show(ui, |ui| {
+    hover_row(ui, palette, 12, |ui| {
             ui.horizontal(|ui| {
                 ui.set_min_height(48.0);
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -885,9 +883,7 @@ fn render_volume_row(
     image_store: &Arc<ImageStore>,
     active_modal: &mut Option<ActiveModal>,
 ) {
-    Frame::new()
-        .inner_margin(Margin::symmetric(0, 10))
-        .show(ui, |ui| {
+    hover_row(ui, palette, 10, |ui| {
             ui.horizontal(|ui| {
                 ui.set_min_height(BUTTON_HEIGHT);
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -960,6 +956,27 @@ fn render_volume_row(
                 });
             });
         });
+}
+
+/// List row with a hover fill. The background slot is reserved before the content is laid out,
+/// so the fill matches this frame's pointer instead of trailing by one frame.
+fn hover_row(ui: &mut Ui, palette: &ColimaPalette, margin_y: i8, add_contents: impl FnOnce(&mut Ui)) {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let rect = Frame::new()
+        .inner_margin(Margin::symmetric(0, margin_y))
+        .show(ui, add_contents)
+        .response
+        .rect;
+    if ui.rect_contains_pointer(rect) {
+        ui.painter().set(
+            bg,
+            egui::epaint::RectShape::filled(
+                rect.expand2(Vec2::new(8.0, 0.0)),
+                CornerRadius::same(ColimaMetrics::TILE_RADIUS),
+                palette.surface_hover.gamma_multiply(0.65),
+            ),
+        );
+    }
 }
 
 /// Disabled while an action runs on the row, so a bulk remove never counts a busy item.

@@ -13,12 +13,12 @@ use crate::models::profile::ColimaProfile;
 use crate::stores::container_store::{ContainerFilter, ContainerGroup, ContainerStore};
 use crate::stores::profile_store::ProfileStore;
 use crate::ui::components::{
-    caption_text, colima_card, compact_icon_button, compact_primary_button,
+    caption_text, colima_card, inset_tile, compact_icon_button, compact_primary_button,
     compact_secondary_button, console_action_button, console_copy_button, console_line_text,
     container_state_badge, destructive_button_enabled, destructive_icon_button, empty_state,
     heading_text, icon_button, meta_chip, notice_banner, primary_button, primary_button_enabled,
     search_input, secondary_button, secondary_button_enabled, section_header, segmented_control,
-    sparkline_chart_card, stat_card, styled_checkbox, terminal_header, NoticeKind, UiIcon,
+    sparkline_chart_card, stat_card, styled_checkbox, terminal_header, NoticeKind, UiIcon, port_chip,
     BUTTON_HEIGHT,
 };
 use crate::ui::sheets::{ActiveModal, DestructiveActionKind, DestructiveConfirmation};
@@ -492,7 +492,7 @@ fn render_container_group_card(
         .iter()
         .any(|c| c.is_running() || c.is_paused());
 
-    colima_card(ui, palette, 25, None, |ui| {
+    colima_card(ui, palette, 20, None, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
@@ -799,47 +799,6 @@ fn container_state_colors(
     }
 }
 
-fn render_port_chip_button(
-    ui: &mut Ui,
-    palette: &ColimaPalette,
-    port: &crate::models::container::PublishedPort,
-    running: bool,
-    height: f32,
-) {
-    let Some(url) = port.browser_url() else {
-        return;
-    };
-    let (fill, fg, border) = if running {
-        palette.chip_colors(Some(palette.accent))
-    } else {
-        (palette.surface_inset, palette.text_muted, palette.border)
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = Vec2::new(8.0, 2.0);
-        ui.visuals_mut().disabled_alpha = 1.0;
-        let btn = egui::Button::new(
-            RichText::new(format!("{} ↗", port.label()))
-                .monospace()
-                .size(12.0)
-                .color(fg),
-        )
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-        .min_size(Vec2::new(0.0, height));
-        let resp = ui
-            .add_enabled(running, btn)
-            .on_hover_text(&url)
-            .on_disabled_hover_text(format!("Start the container to open {url}"));
-        if running && resp.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            let _ = open::that(&url);
-        }
-    });
-}
-
 #[allow(clippy::too_many_arguments)]
 fn render_container_row(
     ui: &mut Ui,
@@ -855,10 +814,10 @@ fn render_container_row(
     active_modal: &mut Option<ActiveModal>,
     rt: &tokio::runtime::Handle,
 ) {
-    let row_hover_id = ui.make_persistent_id(("container_row_hover", &container.id));
-    let was_hovered = ui.ctx().data(|d| d.get_temp::<bool>(row_hover_id).unwrap_or(false));
     let (row_rect, _) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::hover());
+    // Checked against this frame's pointer so the hover fill doesn't trail by a frame.
+    let was_hovered = ui.rect_contains_pointer(row_rect);
 
     if is_inspected {
         ui.painter().rect_filled(
@@ -971,12 +930,12 @@ fn render_container_row(
                     );
                     if !full_table && let Some(first_port) = browser_ports.first() {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            render_port_chip_button(
+                            port_chip(
                                 ui,
                                 palette,
                                 first_port,
                                 container.is_running(),
-                                22.0,
+                                20.0,
                             );
                         });
                     }
@@ -1010,12 +969,12 @@ fn render_container_row(
             |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if let Some(first_port) = browser_ports.first() {
-                    render_port_chip_button(
+                    port_chip(
                         ui,
                         palette,
                         first_port,
                         container.is_running(),
-                        24.0,
+                        20.0,
                     );
                     if browser_ports.len() > 1 {
                         let rest = browser_ports.len() - 1;
@@ -1052,7 +1011,7 @@ fn render_container_row(
                                     && ui
                                         .add_enabled(
                                             container.is_running(),
-                                            egui::Button::new(format!("{} ↗", port.label())),
+                                            egui::Button::new(format!("Open {}", port.label())),
                                         )
                                         .clicked()
                                 {
@@ -1372,9 +1331,6 @@ fn render_container_row(
             }
         },
     );
-
-    let now_hovered = ui.rect_contains_pointer(row_rect);
-    ui.ctx().data_mut(|d| d.insert_temp(row_hover_id, now_hovered));
 }
 
 fn render_container_inspector(
@@ -1918,7 +1874,7 @@ fn render_container_inspector(
             });
         }
         ContainerInspectorTab::Exec => {
-            colima_card(ui, palette, 25, None, |ui| {
+            inset_tile(ui, palette, 16, |ui| {
                 section_header(ui, palette, "Interactive Shell", |_| {});
                 ui.add(
                     egui::Label::new(
@@ -1957,10 +1913,7 @@ fn render_container_inspector(
     }
 }
 
-/// Full-width white card for one inspect section.
+/// Full-width inset panel for one inspect section (the inspector itself is the card).
 fn detail_card(ui: &mut Ui, palette: &ColimaPalette, add_contents: impl FnOnce(&mut Ui)) {
-    colima_card(ui, palette, 25, None, |ui| {
-        ui.set_min_width(ui.available_width());
-        add_contents(ui);
-    });
+    inset_tile(ui, palette, 16, add_contents);
 }

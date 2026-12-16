@@ -22,8 +22,8 @@ fn main() {
     }
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1369.0, 1095.0]) // the design mockup's window
-        .with_min_inner_size([1280.0, 720.0]) // narrowest width the three-card overview rows fit
+        .with_inner_size([1280.0, 860.0]) // refitted to the screen on the first frames (app.rs)
+        .with_min_inner_size([1080.0, 680.0])
         .with_title("Colima UI")
         // The sidebar runs under the traffic lights, as in the design mockup.
         .with_fullsize_content_view(true)

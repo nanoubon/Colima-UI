@@ -51,6 +51,8 @@ pub enum UiIcon {
     Minus,
     Filter,
     Activity,
+    Alert,
+    CheckCircle,
 }
 
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: UiIcon, color: Color32) {
@@ -385,6 +387,25 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: UiIcon, color: Colo
             ];
             painter.add(egui::Shape::line(pts, stroke));
         }
+        UiIcon::Alert => {
+            painter.circle_stroke(c, r, stroke);
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - r * 0.5), Pos2::new(c.x, c.y + r * 0.1)],
+                stroke,
+            );
+            painter.circle_filled(Pos2::new(c.x, c.y + r * 0.5), 1.2, color);
+        }
+        UiIcon::CheckCircle => {
+            painter.circle_stroke(c, r, stroke);
+            painter.add(egui::Shape::line(
+                vec![
+                    Pos2::new(c.x - r * 0.45, c.y + r * 0.02),
+                    Pos2::new(c.x - r * 0.1, c.y + r * 0.36),
+                    Pos2::new(c.x + r * 0.5, c.y - r * 0.35),
+                ],
+                stroke,
+            ));
+        }
     }
 }
 
@@ -408,10 +429,10 @@ pub fn icon_button(
     enabled: bool,
     tint: Option<Color32>,
 ) -> Response {
-    icon_button_sized(ui, palette, icon, tooltip, enabled, tint, 32.0)
+    icon_button_sized(ui, palette, icon, tooltip, enabled, tint, 30.0)
 }
 
-/// Compact 30x30px icon button matching `compact_primary_button` / `compact_secondary_button` height.
+/// Compact 28x28px icon button for dense rows.
 pub fn compact_icon_button(
     ui: &mut Ui,
     palette: &ColimaPalette,
@@ -420,7 +441,7 @@ pub fn compact_icon_button(
     enabled: bool,
     tint: Option<Color32>,
 ) -> Response {
-    icon_button_sized(ui, palette, icon, tooltip, enabled, tint, 30.0)
+    icon_button_sized(ui, palette, icon, tooltip, enabled, tint, 28.0)
 }
 
 fn icon_button_sized(
@@ -436,32 +457,33 @@ fn icon_button_sized(
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(desired, sense);
 
+    // Borderless toolbar style: the icon alone at rest, rounded fill on hover.
     let (fill, border, fg) = if !enabled {
-        (
-            palette.surface_inset,
-            palette.border,
-            palette.text_muted.gamma_multiply(0.5),
-        )
+        (Color32::TRANSPARENT, Color32::TRANSPARENT, palette.disabled_text)
     } else if let Some(t) = tint {
         let base_fill = t.gamma_multiply(if resp.hovered() { 0.24 } else { 0.14 });
         let stroke_col = t.gamma_multiply(if resp.hovered() { 0.55 } else { 0.3 });
         let (_, chip_fg, _) = palette.chip_colors(Some(t));
         (base_fill, stroke_col, chip_fg)
     } else if resp.hovered() || resp.has_focus() {
-        (palette.surface_hover, palette.border_strong, palette.text_secondary)
+        (palette.surface_hover, Color32::TRANSPARENT, palette.text_primary)
     } else {
-        (palette.surface, palette.border_strong, palette.text_secondary)
+        (Color32::TRANSPARENT, Color32::TRANSPARENT, palette.text_secondary)
     };
 
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(ColimaMetrics::TILE_RADIUS), fill);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(ColimaMetrics::TILE_RADIUS),
-        Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
-    let pad = if size <= 30.0 { 4.5 } else { 5.0 };
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, CornerRadius::same(ColimaMetrics::TILE_RADIUS), fill);
+    }
+    if border != Color32::TRANSPARENT {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(ColimaMetrics::TILE_RADIUS),
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let pad = if size <= 30.0 { 5.0 } else { 6.0 };
     paint_icon(painter, rect.shrink(pad), icon, fg);
     paint_focus_ring(ui, palette, rect, &resp, ColimaMetrics::TILE_RADIUS);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip));
@@ -529,22 +551,37 @@ pub fn colima_card<R>(
     glow_tint: Option<Color32>,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let _ = glow_tint; // shortcut: tint kept for callers; cards use a hairline border instead of glow
-    let border = if palette.is_dark {
-        palette.border
-    } else {
-        palette.border.gamma_multiply(0.75)
-    };
+    let _ = glow_tint; // tint kept for callers; status color lives in the content, not the card
     Frame::new()
         .fill(palette.surface)
-        .stroke(Stroke::new(1.0, border))
+        .stroke(Stroke::new(1.0, palette.border))
         .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
+        .shadow(palette.card_shadow())
         .inner_margin(Margin::same(padding))
         .show(ui, add_contents)
         .inner
 }
 
-/// Text in the heading font (Sukhumvit Set Bold).
+/// Flat inset panel for content that already sits inside a card: no shadow, no nested card look.
+pub fn inset_tile<R>(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    padding: i8,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    Frame::new()
+        .fill(palette.surface_inset)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
+        .inner_margin(Margin::same(padding))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui)
+        })
+        .inner
+}
+
+/// Text in the heading font (SF Pro Bold).
 pub fn heading_text(text: impl Into<String>) -> RichText {
     RichText::new(text).strong().family(bold_family())
 }
@@ -558,7 +595,7 @@ pub fn section_header(
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(title)
-                .size(18.0)
+                .size(15.0)
                 .family(Weight::SemiBold.family())
                 .color(palette.text_primary),
         );
@@ -568,8 +605,8 @@ pub fn section_header(
     });
 }
 
-/// Button height measured from the mockup header (Open Shell / Start VM / Delete).
-pub const BUTTON_HEIGHT: f32 = 36.0;
+/// Standard control height (macOS-sized buttons, inputs and tabs).
+pub const BUTTON_HEIGHT: f32 = 30.0;
 
 /// `fill` with some of the `label` color mixed in while hovered, and more while pressed or
 /// focused (egui's `Active` state). The mixes keep every button label at 4.5:1 or better.
@@ -599,6 +636,16 @@ fn add_button_at_height(
     height: f32,
     enabled: bool,
 ) -> Response {
+    // Disabled controls use the legible neutral pair instead of a dimmed brand fill.
+    let (fill, text_color, stroke) = if enabled {
+        (fill, text_color, stroke)
+    } else {
+        (
+            palette.disabled_fill,
+            palette.disabled_text,
+            Stroke::new(1.0, palette.disabled_border),
+        )
+    };
     let row = ui.ctx().fonts_mut(|f| f.row_height(&font));
     let resp = ui
         .scope(|ui| {
@@ -619,14 +666,14 @@ fn add_button_at_height(
         })
         .inner;
     paint_focus_ring(ui, palette, resp.rect, &resp, radius);
-    if resp.hovered() {
+    if resp.hovered() && enabled {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     resp
 }
 
 fn button_font() -> FontId {
-    FontId::new(14.0, Weight::SemiBold.family())
+    FontId::new(13.0, Weight::Medium.family())
 }
 
 pub fn primary_button(ui: &mut Ui, palette: &ColimaPalette, label: &str) -> Response {
@@ -740,27 +787,28 @@ pub fn copy_button(
         (label, UiIcon::Copy, palette.surface, palette.border, palette.accent_text)
     };
 
-    let font = FontId::new(13.0, Weight::Medium.family());
+    let font = FontId::new(12.5, Weight::Medium.family());
     let galley = ui.painter().layout_no_wrap(btn_label.to_string(), font, text_color);
-    let icon_sz = 14.0;
-    let width = 10.0 + icon_sz + 6.0 + galley.size().x + 11.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let icon_sz = 13.0;
+    let width = 9.0 + icon_sz + 5.0 + galley.size().x + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::click());
     let actual_fill = state_fill(fill, text_color, resp.widget_state());
+    let capsule = CornerRadius::same(255);
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(ColimaMetrics::PILL_RADIUS), actual_fill);
+    painter.rect_filled(rect, capsule, actual_fill);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(ColimaMetrics::PILL_RADIUS),
+        capsule,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
     let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 10.0 + icon_sz * 0.5, rect.center().y),
+        Pos2::new(rect.left() + 9.0 + icon_sz * 0.5, rect.center().y),
         Vec2::splat(icon_sz),
     );
     paint_icon(painter, icon_rect, icon, text_color);
     painter.galley(
-        Pos2::new(rect.left() + 10.0 + icon_sz + 6.0, rect.center().y - galley.size().y / 2.0),
+        Pos2::new(rect.left() + 9.0 + icon_sz + 5.0, rect.center().y - galley.size().y / 2.0),
         galley,
         text_color,
     );
@@ -794,21 +842,22 @@ pub fn console_action_button(
     };
     let fill = Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, if enabled { 18 } else { 10 });
     let border = Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, if enabled { 38 } else { 20 });
-    let font = FontId::new(13.0, Weight::Medium.family());
+    let font = FontId::new(12.5, Weight::Medium.family());
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, text_color);
-    let width = (galley.size().x + 22.0).max(52.0);
+    let width = (galley.size().x + 20.0).max(48.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), sense);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), sense);
     let actual_fill = if enabled {
         state_fill(fill, text_color, resp.widget_state())
     } else {
         fill
     };
+    let capsule = CornerRadius::same(255);
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(ColimaMetrics::PILL_RADIUS), actual_fill);
+    painter.rect_filled(rect, capsule, actual_fill);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(ColimaMetrics::PILL_RADIUS),
+        capsule,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
@@ -856,27 +905,28 @@ pub fn console_copy_button(
         )
     };
 
-    let font = FontId::new(13.0, Weight::Medium.family());
+    let font = FontId::new(12.5, Weight::Medium.family());
     let galley = ui.painter().layout_no_wrap(btn_label.to_string(), font, text_color);
-    let icon_sz = 14.0;
-    let width = 10.0 + icon_sz + 6.0 + galley.size().x + 11.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    let icon_sz = 13.0;
+    let width = 9.0 + icon_sz + 5.0 + galley.size().x + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::click());
     let actual_fill = state_fill(fill, text_color, resp.widget_state());
+    let capsule = CornerRadius::same(255);
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(ColimaMetrics::PILL_RADIUS), actual_fill);
+    painter.rect_filled(rect, capsule, actual_fill);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(ColimaMetrics::PILL_RADIUS),
+        capsule,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
     let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 10.0 + icon_sz * 0.5, rect.center().y),
+        Pos2::new(rect.left() + 9.0 + icon_sz * 0.5, rect.center().y),
         Vec2::splat(icon_sz),
     );
     paint_icon(painter, icon_rect, icon, text_color);
     painter.galley(
-        Pos2::new(rect.left() + 10.0 + icon_sz + 6.0, rect.center().y - galley.size().y / 2.0),
+        Pos2::new(rect.left() + 9.0 + icon_sz + 5.0, rect.center().y - galley.size().y / 2.0),
         galley,
         text_color,
     );
@@ -901,24 +951,26 @@ pub fn secondary_icon_button(
     label: &str,
     enabled: bool,
 ) -> Response {
-    let font = FontId::new(14.0, Weight::SemiBold.family());
+    let font = FontId::new(13.0, Weight::Medium.family());
     let text_color = if enabled {
         palette.text_primary
     } else {
-        palette.text_primary.gamma_multiply(0.45)
+        palette.disabled_text
     };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, text_color);
-    let icon_sz = 22.0;
-    let width = 14.0 + icon_sz + 4.0 + galley.size().x + 18.0;
+    let icon_sz = 16.0;
+    let width = 12.0 + icon_sz + 6.0 + galley.size().x + 14.0;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, BUTTON_HEIGHT), sense);
     let base_fill = palette.surface;
     let fill = if enabled {
         state_fill(base_fill, palette.text_primary, resp.widget_state())
     } else {
-        base_fill.gamma_multiply(0.6)
+        palette.disabled_fill
     };
-    let border = if enabled && (resp.hovered() || resp.has_focus()) {
+    let border = if !enabled {
+        palette.disabled_border
+    } else if resp.hovered() || resp.has_focus() {
         palette.control_border
     } else {
         palette.border_strong
@@ -932,12 +984,12 @@ pub fn secondary_icon_button(
         egui::StrokeKind::Inside,
     );
     let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 16.0 + icon_sz * 0.5, rect.center().y),
+        Pos2::new(rect.left() + 12.0 + icon_sz * 0.5, rect.center().y),
         Vec2::splat(icon_sz),
     );
     paint_icon(painter, icon_rect, icon, text_color);
     painter.galley(
-        Pos2::new(rect.left() + 14.0 + icon_sz + 4.0, rect.center().y - galley.size().y / 2.0),
+        Pos2::new(rect.left() + 12.0 + icon_sz + 6.0, rect.center().y - galley.size().y / 2.0),
         galley,
         text_color,
     );
@@ -960,12 +1012,12 @@ pub fn compact_primary_button(
         ui,
         palette,
         label,
-        FontId::new(13.0, Weight::SemiBold.family()),
+        FontId::new(12.5, Weight::SemiBold.family()),
         palette.on_accent,
         palette.accent_button,
         Stroke::NONE,
         ColimaMetrics::TILE_RADIUS,
-        30.0,
+        28.0,
         enabled,
     )
 }
@@ -981,12 +1033,12 @@ pub fn compact_secondary_button(
         ui,
         palette,
         label,
-        FontId::new(13.0, Weight::Medium.family()),
+        FontId::new(12.5, Weight::Medium.family()),
         palette.text_primary,
         palette.surface,
         Stroke::new(1.0, palette.border_strong),
         ColimaMetrics::TILE_RADIUS,
-        30.0,
+        28.0,
         enabled,
     )
 }
@@ -1495,11 +1547,11 @@ pub fn status_pill(
         .fill(fill_color)
         .stroke(Stroke::new(1.0, border_color))
         .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-        .inner_margin(Margin::symmetric(10, 4))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.add(
-                egui::Label::new(RichText::new(text).size(12.0).strong().color(text_color))
+                egui::Label::new(RichText::new(text).size(12.0).family(Weight::Medium.family()).color(text_color))
                     .selectable(false),
             );
         });
@@ -1520,15 +1572,15 @@ pub fn profile_status_badge(ui: &mut Ui, palette: &ColimaPalette, status: Profil
     Frame::new()
         .fill(fill)
         .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-        .inner_margin(Margin::symmetric(12, 4))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 3.5, dot);
+                ui.painter().circle_filled(dot_rect.center(), 3.0, dot);
                 ui.add(
-                    egui::Label::new(RichText::new(status.as_str()).size(14.0).family(Weight::Medium.family()).color(text))
+                    egui::Label::new(RichText::new(status.as_str()).size(12.0).family(Weight::Medium.family()).color(text))
                         .selectable(false),
                 );
             });
@@ -1553,15 +1605,15 @@ pub fn container_state_badge(ui: &mut Ui, palette: &ColimaPalette, state: Contai
     Frame::new()
         .fill(fill)
         .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-        .inner_margin(Margin::symmetric(10, 4))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                 ui.painter().circle_filled(dot_rect.center(), 3.0, dot);
                 ui.add(
-                    egui::Label::new(RichText::new(state.label()).size(13.0).color(text))
+                    egui::Label::new(RichText::new(state.label()).size(12.0).family(Weight::Medium.family()).color(text))
                         .selectable(false),
                 );
             });
@@ -1580,13 +1632,12 @@ pub fn meta_chip(
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
         .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
-        .inner_margin(Margin::symmetric(9, 5))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            let mut rt = RichText::new(text).size(13.0).color(text_color);
-            if monospaced {
-                rt = rt.monospace();
-            }
+            // Same 12px scale as the status pills; mono only for identifiers.
+            let mut rt = RichText::new(text).size(12.0).color(text_color);
+            rt = if monospaced { rt.monospace() } else { rt.family(Weight::Medium.family()) };
             ui.add(egui::Label::new(rt).selectable(false));
         });
 }
@@ -1617,11 +1668,12 @@ pub fn notice_banner(
                     Vec2::new(msg_w, 0.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
-                        let prefix = match kind {
-                            NoticeKind::Error => "!",
-                            NoticeKind::Success => "✓",
+                        let icon = match kind {
+                            NoticeKind::Error => UiIcon::Alert,
+                            NoticeKind::Success => UiIcon::CheckCircle,
                         };
-                        ui.label(RichText::new(prefix).strong().color(text_accent));
+                        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                        paint_icon(ui.painter(), icon_rect, icon, text_accent);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(message).size(12.0).color(palette.text_primary),
@@ -1631,7 +1683,7 @@ pub fn notice_banner(
                     },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    if secondary_button(ui, palette, "Dismiss").clicked() {
+                    if compact_secondary_button(ui, palette, "Dismiss", true).clicked() {
                         dismissed = true;
                     }
                     if show_copy {
@@ -1866,20 +1918,25 @@ pub fn stat_card(
     subtitle: Option<&str>,
     tint: Color32,
 ) {
-    colima_card(ui, palette, 20, Some(tint), |ui| {
-        ui.label(RichText::new(title).size(13.0).color(palette.text_secondary));
-        ui.add_space(8.0);
+    let _ = tint;
+    inset_tile(ui, palette, 14, |ui| {
+        // `ui.columns` justifies its layout, which makes wrapped labels spread their glyphs.
+        ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(RichText::new(title).size(12.0).family(Weight::Medium.family()).color(palette.text_secondary));
+        ui.add_space(6.0);
         // Wrap rather than truncate: values like "24.5MiB / 3.84GiB" must stay readable.
         ui.add(
             egui::Label::new(
-                RichText::new(value).size(18.0).family(Weight::Medium.family()).color(palette.text_primary),
+                RichText::new(value).size(17.0).family(Weight::Medium.family()).color(palette.text_primary),
             )
             .wrap(),
         );
         if let Some(sub) = subtitle {
-            ui.add_space(2.0);
-            ui.label(RichText::new(sub).size(13.0).color(palette.text_secondary));
+            ui.add_space(4.0);
+            ui.label(RichText::new(sub).size(12.0).color(palette.text_secondary));
         }
+        });
     });
 }
 
@@ -1894,12 +1951,12 @@ pub fn sparkline_chart_card(
     unit: &str,
     tint: Color32,
 ) {
-    colima_card(ui, palette, 14, None, |ui| {
+    inset_tile(ui, palette, 14, |ui| {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(title)
                     .size(13.0)
-                    .strong()
+                    .family(Weight::SemiBold.family())
                     .color(palette.text_primary),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2183,4 +2240,60 @@ pub fn console_line_text(ui: &mut Ui, palette: &ColimaPalette, line: &str) {
         )
         .wrap(),
     );
+}
+
+/// Published-port chip that opens the port in the browser; disabled while the container is stopped.
+pub fn port_chip(
+    ui: &mut Ui,
+    palette: &ColimaPalette,
+    port: &crate::models::container::PublishedPort,
+    running: bool,
+    height: f32,
+) {
+    let Some(url) = port.browser_url() else {
+        return;
+    };
+    let (fill, fg, border) = if running {
+        palette.chip_colors(Some(palette.accent))
+    } else {
+        (palette.surface_inset, palette.text_muted, palette.border)
+    };
+    let font = egui::FontId::monospace(12.0);
+    let galley = ui.painter().layout_no_wrap(port.label(), font, fg);
+    let icon_sz = 11.0;
+    let width = 8.0 + galley.size().x + 4.0 + icon_sz + 7.0;
+    let sense = if running { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+    let fill = if running && (resp.hovered() || resp.has_focus()) {
+        fg.gamma_multiply(0.16)
+    } else {
+        fill
+    };
+    let painter = ui.painter();
+    let radius = CornerRadius::same(ColimaMetrics::PILL_RADIUS);
+    painter.rect_filled(rect, radius, fill);
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    painter.galley(
+        Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        fg,
+    );
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.right() - 7.0 - icon_sz / 2.0, rect.center().y),
+        Vec2::splat(icon_sz),
+    );
+    paint_icon(painter, icon_rect, UiIcon::ExternalLink, fg);
+    paint_focus_ring(ui, palette, rect, &resp, ColimaMetrics::PILL_RADIUS);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, running, format!("Open {url}")));
+    let resp = if running {
+        resp.on_hover_text(&url)
+    } else {
+        resp.on_hover_text(format!("Start the container to open {url}"))
+    };
+    if running && resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        let _ = open::that(&url);
+    }
 }

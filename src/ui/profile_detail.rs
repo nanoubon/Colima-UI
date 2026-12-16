@@ -113,6 +113,8 @@ pub fn render_profile_detail(
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
+            // Arch and context repeat the overview cards; drop them before they run under the actions.
+            let roomy = ui.available_width() >= 900.0;
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.label(heading_text(&profile.name).size(28.0).color(palette.text_primary));
             profile_status_badge(ui, palette, profile.status);
@@ -130,20 +132,23 @@ pub fn render_profile_detail(
                 .and_then(|s| s.arch.as_deref())
                 .or(profile.arch.as_deref())
                 && !arch.is_empty()
+                && roomy
             {
                 meta_chip(ui, palette, arch, true, None);
             }
-            meta_chip(
-                ui,
-                palette,
-                &format!("context: {ctx_name}"),
-                true,
-                if is_active_context {
-                    Some(palette.running_dot)
-                } else {
-                    None
-                },
-            );
+            if roomy {
+                meta_chip(
+                    ui,
+                    palette,
+                    &format!("context: {ctx_name}"),
+                    true,
+                    if is_active_context {
+                        Some(palette.running_dot)
+                    } else {
+                        None
+                    },
+                );
+            }
             if !log_lines.is_empty() && is_in_flight {
                 meta_chip(ui, palette, &format!("{} logs", log_lines.len()), true, Some(palette.running_dot));
             }

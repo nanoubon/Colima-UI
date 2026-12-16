@@ -42,6 +42,7 @@ pub struct ColimaUiApp {
     tray: Option<TrayController>,
     tray_init_attempted: bool,
     initial_refresh_triggered: bool,
+    window_fitted: bool,
 }
 
 impl ColimaUiApp {
@@ -83,6 +84,7 @@ impl ColimaUiApp {
             tray: None,
             tray_init_attempted: false,
             initial_refresh_triggered: false,
+            window_fitted: false,
         }
     }
 
@@ -118,6 +120,7 @@ impl ColimaUiApp {
             tray: None,
             tray_init_attempted: !enable_tray,
             initial_refresh_triggered: true,
+            window_fitted: true,
         }
     }
 
@@ -366,6 +369,18 @@ impl eframe::App for ColimaUiApp {
                 Ok(controller) => self.tray = Some(controller),
                 Err(err) => tracing::warn!("Tray icon unavailable: {err}"),
             }
+        }
+
+        // Fit the window to the screen once the monitor size is known (often not on frame 1).
+        if !self.window_fitted
+            && let Some(monitor) = ctx.input(|i| i.viewport().monitor_size)
+        {
+            self.window_fitted = true;
+            let size = egui::vec2(
+                (monitor.x - 160.0).clamp(1080.0, 1440.0),
+                (monitor.y - 120.0).clamp(680.0, 960.0),
+            );
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
 
         if !self.initial_refresh_triggered {
