@@ -12,8 +12,8 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::profile_store::{ProfileStore, SidebarSelection};
 use crate::ui::components::heading_text;
 use crate::ui::components::{
-    caption_text, colima_card, destructive_button_enabled, destructive_icon_button, empty_state,
-    filled_icon_button, icon_button, meta_chip, notice_banner, paint_icon, primary_button,
+    bounded_label, brand_mark, caption_text, colima_card, destructive_button_enabled, destructive_icon_button, empty_state,
+    filled_icon_button, icon_button, meta_chip, notice_banner, paint_icon, paint_sky, primary_button,
     port_chip, profile_status_badge, secondary_button, NoticeKind, UiIcon,
 };
 use crate::ui::onboarding::{render_onboarding, OnboardingUiState};
@@ -37,6 +37,8 @@ pub fn render_menubar_popover(
     rt: &tokio::runtime::Handle,
 ) -> PopoverIntent {
     let mut intent = PopoverIntent::None;
+    ui.painter().rect_filled(ui.max_rect(), CornerRadius::ZERO, palette.canvas_background);
+    ui.spacing_mut().item_spacing.y = 0.0;
 
     let (
         is_colima_missing,
@@ -71,19 +73,19 @@ pub fn render_menubar_popover(
         return intent;
     }
 
+    let top = ui.max_rect().shrink(6.0);
+    paint_sky(ui, palette, top.with_max_y(top.top() + 160.0), 0.14);
     // Header: the sidebar's brand block at popover scale.
     Frame::new()
         .inner_margin(Margin { left: 16, right: 16, top: 16, bottom: 4 })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let (mark, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-                ui.painter().rect_filled(mark, CornerRadius::same(8), palette.accent_button);
-                paint_icon(ui.painter(), mark.shrink(5.0), UiIcon::Layers, palette.on_accent);
+                brand_mark(ui, palette, 38.0);
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.horizontal(|ui| {
-                        ui.label(heading_text("Colima UI").size(16.0).color(palette.text_primary));
+                        ui.label(heading_text("Colima").size(16.0).color(palette.text_primary));
                         if running_count > 0 {
                             meta_chip(
                                 ui,
@@ -109,7 +111,7 @@ pub fn render_menubar_popover(
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
-                    if icon_button(ui, palette, UiIcon::Refresh, "Refresh profiles", true, None).clicked() {
+                    if icon_button(ui, palette, UiIcon::Refresh, "Refresh profiles", true, Some(palette.accent)).clicked() {
                         let store = Arc::clone(profile_store);
                         rt.spawn(async move { store.refresh(false).await });
                     }
@@ -120,7 +122,7 @@ pub fn render_menubar_popover(
                         AppearanceMode::System => UiIcon::Monitor,
                     };
                     let mode_tip = format!("Appearance: {} (click to switch)", mode.label());
-                    if icon_button(ui, palette, mode_icon, &mode_tip, true, None).clicked() {
+                    if icon_button(ui, palette, mode_icon, &mode_tip, true, Some(mode_icon.tint(palette))).clicked() {
                         settings.lock().expect("settings lock").set_appearance_mode(mode.cycle_next());
                     }
                 });
@@ -165,6 +167,7 @@ pub fn render_menubar_popover(
                         ComboBox::from_id_salt("popover_docker_context")
                             .selected_text(RichText::new(&selected).monospace().size(13.0))
                             .width(160.0)
+                            .truncate()
                             .icon({
                                 let color = palette.text_secondary;
                                 move |ui, rect, _, _| paint_icon(ui.painter(), rect.expand(3.0), UiIcon::ChevronDown, color)
@@ -233,7 +236,7 @@ pub fn render_menubar_popover(
                     ) {
                         intent = next_intent;
                     }
-                    ui.add_space(12.0);
+                    ui.add_space(10.0);
                 }
             }
         });
@@ -254,7 +257,7 @@ fn render_popover_profile_card(
     let mut intent = None;
     let is_in_flight = profile_store.state().is_in_flight(&profile.name);
 
-    colima_card(ui, palette, 16, None, |ui| {
+    colima_card(ui, palette, 14, None, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
@@ -285,29 +288,16 @@ fn render_popover_profile_card(
                             ui.spacing_mut().item_spacing.x = 10.0;
                             // Truncate within what the badge leaves, so a long name can't push it onto the buttons.
                             let name_w = (ui.available_width() - 100.0).max(40.0);
-                            ui.scope(
-                                |ui| {
-                                    ui.set_max_width(name_w);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&profile.name)
-                                                .size(16.0)
-                                                .family(Weight::SemiBold.family())
-                                                .color(palette.text_primary),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&profile.name);
-                                },
-                            );
+                            let title = RichText::new(&profile.name).size(16.0)
+                                .family(Weight::SemiBold.family()).color(palette.text_primary);
+                            bounded_label(ui, title, name_w);
                             profile_status_badge(ui, palette, profile.status);
                         },
                     );
                 });
             });
 
-            ui.add_space(10.0);
-            // The sidebar card's mono summary line; a label wraps where a row of chip frames would clip.
+            ui.add_space(6.0);
             let runtime = status
                 .and_then(|s| s.runtime.as_deref())
                 .or(profile.runtime.as_deref());
@@ -335,7 +325,7 @@ fn render_popover_profile_card(
             }
 
             if profile.is_running() {
-                ui.add_space(14.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.label(caption_text("CONTAINERS", palette.text_secondary).size(12.0));
                     meta_chip(
@@ -343,7 +333,7 @@ fn render_popover_profile_card(
                         palette,
                         &format!("{} running", running_containers.len()),
                         false,
-                        None,
+                        Some(palette.accent_cyan),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // The list stops at 5, so the link carries the full count.
@@ -367,7 +357,7 @@ fn render_popover_profile_card(
                         }
                     });
                 });
-                ui.add_space(8.0);
+                ui.add_space(6.0);
 
                 if running_containers.is_empty() {
                     ui.label(
@@ -379,7 +369,7 @@ fn render_popover_profile_card(
                     Frame::new()
                         .fill(palette.surface_inset)
                         .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
-                        .inner_margin(Margin::symmetric(10, 10))
+                        .inner_margin(Margin::symmetric(10, 6))
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 6.0;
                             for container in running_containers.iter().take(5) {

@@ -12,7 +12,7 @@ fn settings_persists_overrides_and_appearance() {
 
     let mut settings = AppSettings::from_paths(
         settings_path.clone(),
-        LaunchAtLoginManager::new(plist_path.clone(), Some(PathBuf::from("/Applications/ColimaUI.app/Contents/MacOS/colima-ui"))),
+        LaunchAtLoginManager::new(plist_path.clone(), Some(PathBuf::from("/Applications/Colima.app/Contents/MacOS/colima-ui"))),
     );
     assert_eq!(settings.data.appearance_mode, AppearanceMode::Dark);
     assert!(!settings.launch_at_login);
@@ -27,7 +27,7 @@ fn settings_persists_overrides_and_appearance() {
 
     let reloaded = AppSettings::from_paths(
         settings_path,
-        LaunchAtLoginManager::new(plist_path.clone(), Some(PathBuf::from("/Applications/ColimaUI.app/Contents/MacOS/colima-ui"))),
+        LaunchAtLoginManager::new(plist_path.clone(), Some(PathBuf::from("/Applications/Colima.app/Contents/MacOS/colima-ui"))),
     );
     assert_eq!(reloaded.data.colima_path_override, "/custom/colima");
     assert_eq!(reloaded.data.docker_path_override, "/custom/docker");

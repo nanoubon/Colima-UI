@@ -4,7 +4,7 @@ use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
 
 use crate::core::settings::AppearanceMode;
 
-/// Light/Dark design tokens. macOS-native neutrals: system grays, white cards, system blue accent.
+/// Shared colors for surfaces, status indicators and resource categories in both appearances.
 #[derive(Debug, Clone, Copy)]
 pub struct ColimaPalette {
     pub is_dark: bool,
@@ -79,122 +79,122 @@ impl ColimaPalette {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            accent: Color32::from_rgb(0x0A, 0x84, 0xFF),
-            accent_button: Color32::from_rgb(0x0A, 0x6F, 0xDB),
-            on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            accent_text: Color32::from_rgb(0x64, 0xB5, 0xFF),
-            accent_cyan: Color32::from_rgb(0x5A, 0xA7, 0xFF),
-            accent_cyan_text: Color32::from_rgb(0x9C, 0xCB, 0xFF),
-            sidebar_selected_fill: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 18),
-            memory_tint: Color32::from_rgb(0x5A, 0xA7, 0xFF),
-            memory_text: Color32::from_rgb(0x9C, 0xCB, 0xFF),
-            disk_tint: Color32::from_rgb(0x7D, 0x7A, 0xFF),
-            disk_text: Color32::from_rgb(0xB6, 0xB4, 0xFF),
+            accent: Color32::from_rgb(0x5C, 0xBF, 0xFF),
+            accent_button: Color32::from_rgb(0xA6, 0xF3, 0xE8),
+            on_accent: Color32::from_rgb(0x10, 0x21, 0x23),
+            accent_text: Color32::from_rgb(0x9D, 0xDA, 0xFF),
+            accent_cyan: Color32::from_rgb(0x72, 0xED, 0xDA),
+            accent_cyan_text: Color32::from_rgb(0xA0, 0xF4, 0xE8),
+            sidebar_selected_fill: Color32::from_rgba_unmultiplied(0x39, 0x44, 0x4C, 245),
+            memory_tint: Color32::from_rgb(0x7D, 0xE8, 0xBE),
+            memory_text: Color32::from_rgb(0xA2, 0xF1, 0xD4),
+            disk_tint: Color32::from_rgb(0xFF, 0xB2, 0x96),
+            disk_text: Color32::from_rgb(0xFF, 0xD2, 0xC1),
             hero_glow_running: Color32::from_rgba_unmultiplied(0x30, 0xD1, 0x58, 26),
-            hero_glow_idle: Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 24),
+            hero_glow_idle: Color32::from_rgba_unmultiplied(0x4C, 0xEB, 0xD8, 38),
             hero_glow_broken: Color32::from_rgba_unmultiplied(0xFF, 0x45, 0x3A, 24),
             scrim: Color32::from_rgba_unmultiplied(0x00, 0x00, 0x00, 150),
-            shell_background: Color32::from_rgb(0x22, 0x22, 0x24),
-            canvas_background: Color32::from_rgb(0x1A, 0x1A, 0x1C),
-            surface: Color32::from_rgb(0x26, 0x26, 0x28),
-            surface_bottom: Color32::from_rgb(0x1A, 0x1A, 0x1C),
-            surface_elevated: Color32::from_rgb(0x2C, 0x2C, 0x2E),
-            surface_hover: Color32::from_rgb(0x3A, 0x3A, 0x3C),
-            surface_inset: Color32::from_rgb(0x31, 0x31, 0x33),
-            field_fill: Color32::from_rgb(0x1C, 0x1C, 0x1E),
-            border: Color32::from_rgb(0x38, 0x38, 0x3A),
-            border_strong: Color32::from_rgb(0x48, 0x48, 0x4A),
-            control_border: Color32::from_rgb(0x63, 0x63, 0x66),
-            running_dot: Color32::from_rgb(0x30, 0xD1, 0x58),
-            running_text: Color32::from_rgb(0x8B, 0xE3, 0xAE),
-            running_fill: Color32::from_rgb(0x12, 0x35, 0x1F),
-            stopped_dot: Color32::from_rgb(0x8E, 0x8E, 0x93),
-            stopped_text: Color32::from_rgb(0xD1, 0xD1, 0xD6),
-            stopped_fill: Color32::from_rgb(0x3A, 0x3A, 0x3C),
-            warning_dot: Color32::from_rgb(0xFF, 0xD6, 0x0A),
-            warning_text: Color32::from_rgb(0xFF, 0xD6, 0x8A),
-            warning_fill: Color32::from_rgb(0x3B, 0x2C, 0x00),
-            destructive: Color32::from_rgb(0xFF, 0x8A, 0x80),
-            destructive_button: Color32::from_rgb(0xC4, 0x34, 0x2B),
+            shell_background: Color32::from_rgb(0x1E, 0x23, 0x28),
+            canvas_background: Color32::from_rgb(0x16, 0x19, 0x1D),
+            surface: Color32::from_rgb(0x26, 0x2C, 0x32),
+            surface_bottom: Color32::from_rgb(0x21, 0x26, 0x29),
+            surface_elevated: Color32::from_rgb(0x30, 0x35, 0x3A),
+            surface_hover: Color32::from_rgb(0x38, 0x43, 0x4B),
+            surface_inset: Color32::from_rgb(0x33, 0x39, 0x3F),
+            field_fill: Color32::from_rgb(0x1D, 0x21, 0x26),
+            border: Color32::from_rgb(0x3B, 0x43, 0x4A),
+            border_strong: Color32::from_rgb(0x51, 0x5D, 0x65),
+            control_border: Color32::from_rgb(0x85, 0x93, 0x9F),
+            running_dot: Color32::from_rgb(0x59, 0xF1, 0xC3),
+            running_text: Color32::from_rgb(0xAD, 0xFF, 0xE3),
+            running_fill: Color32::from_rgb(0x19, 0x42, 0x39),
+            stopped_dot: Color32::from_rgb(0xFF, 0xB5, 0x99),
+            stopped_text: Color32::from_rgb(0xFF, 0xD6, 0xC5),
+            stopped_fill: Color32::from_rgb(0x48, 0x31, 0x2B),
+            warning_dot: Color32::from_rgb(0xFF, 0xD4, 0x58),
+            warning_text: Color32::from_rgb(0xFF, 0xE2, 0x99),
+            warning_fill: Color32::from_rgb(0x41, 0x39, 0x1E),
+            destructive: Color32::from_rgb(0xFF, 0xB6, 0xA7),
+            destructive_button: Color32::from_rgb(0xBD, 0x38, 0x2C),
             on_destructive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            destructive_fill: Color32::from_rgb(0x46, 0x17, 0x14),
-            text_primary: Color32::from_rgb(0xF2, 0xF2, 0xF4),
-            text_secondary: Color32::from_rgb(0xC7, 0xC7, 0xCC),
-            text_muted: Color32::from_rgb(0xA0, 0xA0, 0xA6),
-            disabled_text: Color32::from_rgb(0xA5, 0xA5, 0xAA),
-            disabled_fill: Color32::from_rgb(0x33, 0x33, 0x36),
-            disabled_border: Color32::from_rgb(0x48, 0x48, 0x4A),
-            console_background: Color32::from_rgb(0x14, 0x14, 0x16),
-            console_header: Color32::from_rgb(0x14, 0x14, 0x16),
+            destructive_fill: Color32::from_rgb(0x49, 0x30, 0x2E),
+            text_primary: Color32::from_rgb(0xF7, 0xFA, 0xF9),
+            text_secondary: Color32::from_rgb(0xC9, 0xD1, 0xD4),
+            text_muted: Color32::from_rgb(0xAC, 0xB9, 0xBF),
+            disabled_text: Color32::from_rgb(0xAB, 0xB7, 0xBC),
+            disabled_fill: Color32::from_rgb(0x32, 0x39, 0x3E),
+            disabled_border: Color32::from_rgb(0x41, 0x4B, 0x50),
+            console_background: Color32::from_rgb(0x20, 0x25, 0x29),
+            console_header: Color32::from_rgb(0x29, 0x2F, 0x34),
             console_border: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 18),
-            console_line_number: Color32::from_rgb(0x8E, 0x8E, 0x93),
-            console_title_text: Color32::from_rgb(0xF5, 0xF5, 0xF7),
-            console_muted_text: Color32::from_rgb(0xB8, 0xB8, 0xBE),
-            console_error_text: Color32::from_rgb(0xFF, 0x8A, 0x80),
-            console_warn_text: Color32::from_rgb(0xFF, 0xD6, 0x0A),
-            console_info_text: Color32::from_rgb(0x7A, 0xB8, 0xFF),
-            console_body_text: Color32::from_rgb(0xF5, 0xF5, 0xF7),
+            console_line_number: Color32::from_rgb(0xA1, 0xB2, 0xB8),
+            console_title_text: Color32::from_rgb(0xF5, 0xFA, 0xFA),
+            console_muted_text: Color32::from_rgb(0xAB, 0xBE, 0xC4),
+            console_error_text: Color32::from_rgb(0xFF, 0xAB, 0x99),
+            console_warn_text: Color32::from_rgb(0xFF, 0xDA, 0x81),
+            console_info_text: Color32::from_rgb(0x7B, 0xD8, 0xFF),
+            console_body_text: Color32::from_rgb(0xE1, 0xE8, 0xEB),
         }
     }
 
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            accent: Color32::from_rgb(0x00, 0x7A, 0xFF),
-            accent_button: Color32::from_rgb(0x00, 0x71, 0xE3),
+            accent: Color32::from_rgb(0x26, 0x9D, 0xE7),
+            accent_button: Color32::from_rgb(0x12, 0x19, 0x1C),
             on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            accent_text: Color32::from_rgb(0x00, 0x66, 0xCC),
-            accent_cyan: Color32::from_rgb(0x2F, 0x7F, 0xE0),
-            accent_cyan_text: Color32::from_rgb(0x00, 0x57, 0xB8),
-            sidebar_selected_fill: Color32::from_rgba_unmultiplied(0x00, 0x00, 0x00, 16),
-            memory_tint: Color32::from_rgb(0x2F, 0x7F, 0xE0),
-            memory_text: Color32::from_rgb(0x00, 0x66, 0xCC),
-            disk_tint: Color32::from_rgb(0x58, 0x56, 0xD6),
-            disk_text: Color32::from_rgb(0x4A, 0x47, 0xC4),
+            accent_text: Color32::from_rgb(0x06, 0x5B, 0x83),
+            accent_cyan: Color32::from_rgb(0x1E, 0xBC, 0xAC),
+            accent_cyan_text: Color32::from_rgb(0x00, 0x5E, 0x55),
+            sidebar_selected_fill: Color32::from_rgba_unmultiplied(0xF7, 0xFA, 0xFB, 225),
+            memory_tint: Color32::from_rgb(0x26, 0xB9, 0x94),
+            memory_text: Color32::from_rgb(0x00, 0x63, 0x4A),
+            disk_tint: Color32::from_rgb(0xF5, 0x94, 0x6B),
+            disk_text: Color32::from_rgb(0x8C, 0x3C, 0x20),
             hero_glow_running: Color32::from_rgba_unmultiplied(0x34, 0xC7, 0x59, 24),
-            hero_glow_idle: Color32::from_rgba_unmultiplied(0x00, 0x7A, 0xFF, 20),
+            hero_glow_idle: Color32::from_rgba_unmultiplied(0x62, 0xEB, 0xDB, 105),
             hero_glow_broken: Color32::from_rgba_unmultiplied(0xFF, 0x3B, 0x30, 20),
             scrim: Color32::from_rgba_unmultiplied(0x00, 0x00, 0x00, 120),
-            shell_background: Color32::from_rgb(0xEC, 0xEC, 0xEE),
-            canvas_background: Color32::from_rgb(0xF5, 0xF5, 0xF7),
-            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            surface_bottom: Color32::from_rgb(0xFA, 0xFA, 0xFC),
+            shell_background: Color32::from_rgb(0xF3, 0xF4, 0xF4),
+            canvas_background: Color32::from_rgb(0xEC, 0xED, 0xED),
+            surface: Color32::from_rgb(0xFB, 0xFB, 0xFB),
+            surface_bottom: Color32::from_rgb(0xF1, 0xF2, 0xF2),
             surface_elevated: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            surface_hover: Color32::from_rgb(0xF0, 0xF0, 0xF3),
-            surface_inset: Color32::from_rgb(0xF2, 0xF2, 0xF4),
+            surface_hover: Color32::from_rgb(0xE2, 0xE9, 0xEC),
+            surface_inset: Color32::from_rgb(0xEF, 0xF0, 0xF0),
             field_fill: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            border: Color32::from_rgb(0xE5, 0xE5, 0xEA),
-            border_strong: Color32::from_rgb(0xD1, 0xD1, 0xD6),
-            control_border: Color32::from_rgb(0x8E, 0x8E, 0x93),
-            running_dot: Color32::from_rgb(0x34, 0xA8, 0x53),
-            running_text: Color32::from_rgb(0x1E, 0x7B, 0x3C),
-            running_fill: Color32::from_rgb(0xE4, 0xF6, 0xE9),
-            stopped_dot: Color32::from_rgb(0x8E, 0x8E, 0x93),
-            stopped_text: Color32::from_rgb(0x48, 0x48, 0x4A),
-            stopped_fill: Color32::from_rgb(0xED, 0xED, 0xEF),
-            warning_dot: Color32::from_rgb(0xC7, 0x77, 0x00),
-            warning_text: Color32::from_rgb(0x8A, 0x52, 0x00),
-            warning_fill: Color32::from_rgb(0xFF, 0xF3, 0xDC),
-            destructive: Color32::from_rgb(0xD7, 0x00, 0x15),
-            destructive_button: Color32::from_rgb(0xD7, 0x00, 0x15),
+            border: Color32::from_rgb(0xDF, 0xE3, 0xE4),
+            border_strong: Color32::from_rgb(0xCD, 0xD3, 0xD5),
+            control_border: Color32::from_rgb(0x85, 0x90, 0x95),
+            running_dot: Color32::from_rgb(0x06, 0xA8, 0x7B),
+            running_text: Color32::from_rgb(0x00, 0x56, 0x44),
+            running_fill: Color32::from_rgb(0xBC, 0xF9, 0xE7),
+            stopped_dot: Color32::from_rgb(0xED, 0x79, 0x5D),
+            stopped_text: Color32::from_rgb(0x81, 0x3E, 0x2B),
+            stopped_fill: Color32::from_rgb(0xFF, 0xE0, 0xD3),
+            warning_dot: Color32::from_rgb(0xD2, 0x8C, 0x05),
+            warning_text: Color32::from_rgb(0x72, 0x46, 0x00),
+            warning_fill: Color32::from_rgb(0xFF, 0xF0, 0xB4),
+            destructive: Color32::from_rgb(0xA5, 0x27, 0x21),
+            destructive_button: Color32::from_rgb(0xBF, 0x38, 0x29),
             on_destructive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            destructive_fill: Color32::from_rgb(0xFB, 0xE9, 0xE8),
-            text_primary: Color32::from_rgb(0x1D, 0x1D, 0x1F),
-            text_secondary: Color32::from_rgb(0x4A, 0x4A, 0x4F),
-            text_muted: Color32::from_rgb(0x69, 0x69, 0x6E),
-            disabled_text: Color32::from_rgb(0x63, 0x63, 0x66),
-            disabled_fill: Color32::from_rgb(0xE9, 0xE9, 0xEB),
-            disabled_border: Color32::from_rgb(0xD1, 0xD1, 0xD6),
-            console_background: Color32::from_rgb(0x23, 0x23, 0x26),
-            console_header: Color32::from_rgb(0x23, 0x23, 0x26),
-            console_border: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 20),
-            console_line_number: Color32::from_rgb(0x98, 0x98, 0x9D),
-            console_title_text: Color32::from_rgb(0xF5, 0xF5, 0xF7),
-            console_muted_text: Color32::from_rgb(0xC7, 0xC7, 0xCC),
-            console_error_text: Color32::from_rgb(0xFF, 0x8A, 0x80),
-            console_warn_text: Color32::from_rgb(0xFF, 0xD6, 0x0A),
-            console_info_text: Color32::from_rgb(0x7A, 0xB8, 0xFF),
-            console_body_text: Color32::from_rgb(0xF5, 0xF5, 0xF7),
+            destructive_fill: Color32::from_rgb(0xFF, 0xE4, 0xDE),
+            text_primary: Color32::from_rgb(0x12, 0x17, 0x1A),
+            text_secondary: Color32::from_rgb(0x44, 0x4D, 0x52),
+            text_muted: Color32::from_rgb(0x59, 0x62, 0x68),
+            disabled_text: Color32::from_rgb(0x5A, 0x64, 0x69),
+            disabled_fill: Color32::from_rgb(0xEA, 0xED, 0xEE),
+            disabled_border: Color32::from_rgb(0xDA, 0xE1, 0xE3),
+            console_background: Color32::from_rgb(0xF8, 0xFA, 0xFA),
+            console_header: Color32::from_rgb(0xEE, 0xF2, 0xF3),
+            console_border: Color32::WHITE,
+            console_line_number: Color32::from_rgb(0x5D, 0x68, 0x6D),
+            console_title_text: Color32::from_rgb(0x12, 0x17, 0x1A),
+            console_muted_text: Color32::from_rgb(0x53, 0x61, 0x68),
+            console_error_text: Color32::from_rgb(0xAB, 0x35, 0x21),
+            console_warn_text: Color32::from_rgb(0x77, 0x43, 0x00),
+            console_info_text: Color32::from_rgb(0x07, 0x5F, 0x83),
+            console_body_text: Color32::from_rgb(0x26, 0x33, 0x38),
         }
     }
 
@@ -207,6 +207,57 @@ impl ColimaPalette {
         if dark { Self::dark() } else { Self::light() }
     }
 
+    /// Use opaque fills so the same category stays legible on every surface.
+    pub fn tinted_surface(&self, tint: Color32) -> Color32 {
+        self.surface.lerp_to_gamma(tint, if self.is_dark { 0.16 } else { 0.14 })
+    }
+
+    pub fn glass(&self) -> Color32 {
+        if self.is_dark {
+            Color32::from_rgba_unmultiplied(39, 47, 54, 216)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 201)
+        }
+    }
+
+    pub fn glass_edge(&self) -> Color32 {
+        Color32::from_white_alpha(if self.is_dark { 30 } else { 218 })
+    }
+
+    /// Sample the header in normalized coordinates. Keep the title band dark
+    /// and fade the lower edge into the page, including at narrow widths.
+    pub fn sky_color(&self, x: f32, y: f32) -> Color32 {
+        let (sky, horizon, mint, sunlight) = if self.is_dark {
+            (
+                Color32::from_rgb(16, 47, 78), Color32::from_rgb(38, 112, 165),
+                Color32::from_rgb(37, 135, 136), Color32::from_rgb(198, 145, 88),
+            )
+        } else {
+            (
+                Color32::from_rgb(19, 84, 131), Color32::from_rgb(65, 166, 242),
+                Color32::from_rgb(164, 236, 227), Color32::from_rgb(255, 222, 128),
+            )
+        };
+        let smooth = |t: f32| {
+            let t = t.clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let glow = |cx, cy, w, h| {
+            let dx: f32 = (x - cx) / w;
+            let dy: f32 = (y - cy) / h;
+            (-dx * dx - dy * dy).exp()
+        };
+        let mist = smooth((y - 0.42) / 0.58);
+        let light = smooth((y - 0.12) / 0.32);
+        let warm = glow(0.34, 0.25, 0.105, 0.23) * light;
+        let haze = glow(0.78, 0.36, 0.13, 0.055) + glow(0.68, 0.39, 0.10, 0.085);
+        sky.lerp_to_gamma(horizon, smooth(y / 0.59))
+            .lerp_to_gamma(mint, glow(0.14, 0.57, 0.37, 0.33) * light)
+            .lerp_to_gamma(sunlight, warm)
+            .lerp_to_gamma(self.surface, haze * 0.23)
+            .lerp_to_gamma(self.canvas_background, mist)
+    }
+
     /// Maps semantic tint colors to WCAG 2.1 AA-verified `(fill, text_color, border)` triples.
     /// Chips are flat (border == fill), matching the design.
     pub fn chip_colors(&self, tint: Option<Color32>) -> (Color32, Color32, Color32) {
@@ -215,24 +266,25 @@ impl ColimaPalette {
             Some(t) if t == self.warning_dot => (self.warning_fill, self.warning_text),
             Some(t) if t == self.stopped_dot => (self.stopped_fill, self.stopped_text),
             Some(t) if t == self.destructive => (self.destructive_fill, self.destructive),
-            Some(t) if t == self.accent || t == self.accent_cyan || t == self.memory_tint || t == self.disk_tint => {
-                (self.surface_inset, self.accent_text)
-            }
+            Some(t) if t == self.accent => (self.tinted_surface(t), self.accent_text),
+            Some(t) if t == self.accent_cyan => (self.tinted_surface(t), self.accent_cyan_text),
+            Some(t) if t == self.memory_tint => (self.tinted_surface(t), self.memory_text),
+            Some(t) if t == self.disk_tint => (self.tinted_surface(t), self.disk_text),
             _ => (self.surface_inset, self.text_secondary),
         };
         (fill, text, fill)
     }
 
-    /// Soft drop shadow for cards: barely visible, keeps content on top of the canvas.
+    /// Soft shadow below the white rim of a raised card.
     pub fn card_shadow(&self) -> egui::Shadow {
         egui::Shadow {
-            offset: [0, 1],
-            blur: 4,
+            offset: [0, 5],
+            blur: 16,
             spread: 0,
             color: if self.is_dark {
-                Color32::from_rgba_unmultiplied(0, 0, 0, 90)
+                Color32::from_rgba_unmultiplied(0, 0, 0, 52)
             } else {
-                Color32::from_rgba_unmultiplied(0, 0, 0, 18)
+                Color32::from_rgba_unmultiplied(36, 47, 57, 18)
             },
         }
     }
@@ -256,11 +308,11 @@ pub struct ColimaMetrics;
 
 impl ColimaMetrics {
     // 8pt spacing grid.
-    pub const CARD_RADIUS: u8 = 14;
+    pub const CARD_RADIUS: u8 = 22;
     pub const WINDOW_RADIUS: u8 = 18;
-    pub const CONTROL_RADIUS: u8 = 10;
-    pub const TILE_RADIUS: u8 = 10;
-    pub const PILL_RADIUS: u8 = 6;
+    pub const CONTROL_RADIUS: u8 = 15;
+    pub const TILE_RADIUS: u8 = 16;
+    pub const PILL_RADIUS: u8 = 14;
     pub const XS: f32 = 4.0;
     pub const SM: f32 = 8.0;
     pub const MD: f32 = 12.0;

@@ -31,8 +31,9 @@ pub struct ColimaUiApp {
     pub popover_onboarding_state: OnboardingUiState,
     pub active_modal: Option<ActiveModal>,
     pub show_popover: bool,
-    pub main_window_visible: bool,
     pub confirm_quit: bool,
+    /// Restore a form and its input if the user cancels the quit prompt.
+    modal_before_quit: Option<ActiveModal>,
 
     /// The popover held focus since it opened, so losing focus now means the user clicked away.
     popover_had_focus: bool,
@@ -78,8 +79,8 @@ impl ColimaUiApp {
             popover_had_focus: false,
             popover_needs_focus: false,
             popover_blurred_at: None,
-            main_window_visible: true,
             confirm_quit: false,
+            modal_before_quit: None,
             enable_tray: true,
             tray: None,
             tray_init_attempted: false,
@@ -114,8 +115,8 @@ impl ColimaUiApp {
             popover_had_focus: false,
             popover_needs_focus: false,
             popover_blurred_at: None,
-            main_window_visible: true,
             confirm_quit: false,
+            modal_before_quit: None,
             enable_tray,
             tray: None,
             tray_init_attempted: !enable_tray,
@@ -184,20 +185,35 @@ impl ColimaUiApp {
     }
 
     fn show_main_window(&mut self, ctx: &egui::Context) {
-        self.main_window_visible = true;
-        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        // These commands can originate inside the menu bar's child viewport.
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
         self.profile_store
             .set_main_window_visible(true, self.rt.handle());
     }
 
-    fn request_quit(&mut self, ctx: &egui::Context) {
-        if self.has_active_actions() && !self.confirm_quit {
+    fn allow_quit(&mut self, ctx: &egui::Context) -> bool {
+        if self.confirm_quit {
+            return true;
+        }
+        if self.show_popover {
+            self.hide_popover();
+        }
+        if self.has_active_actions() {
+            if !matches!(self.active_modal, Some(ActiveModal::QuitGuard)) {
+                self.modal_before_quit = self.active_modal.replace(ActiveModal::QuitGuard);
+            }
             self.show_main_window(ctx);
-            self.active_modal = Some(ActiveModal::QuitGuard);
-        } else {
-            self.confirm_quit = true;
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return false;
+        }
+        self.confirm_quit = true;
+        true
+    }
+
+    fn request_quit(&mut self, ctx: &egui::Context) {
+        if self.allow_quit(ctx) {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
         }
     }
 
@@ -235,6 +251,7 @@ impl ColimaUiApp {
                     }
                     TrayAction::Quit => {
                         self.request_quit(ctx);
+                        return;
                     }
                     TrayAction::StartProfile(name) => {
                         let store = Arc::clone(&self.profile_store);
@@ -253,23 +270,14 @@ impl ColimaUiApp {
         }
     }
 
-    fn handle_shortcuts_and_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.confirm_quit {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            self.main_window_visible = false;
-            self.profile_store
-                .set_main_window_visible(false, self.rt.handle());
-        }
-
-        let (cmd_n, cmd_r, cmd_l, cmd_comma, cmd_q) = ctx.input(|i| {
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let (cmd_n, cmd_r, cmd_l, cmd_comma) = ctx.input(|i| {
             let cmd = Modifiers::COMMAND;
             (
                 i.key_pressed(Key::N) && i.modifiers.matches_logically(cmd),
                 i.key_pressed(Key::R) && i.modifiers.matches_logically(cmd),
                 i.key_pressed(Key::L) && i.modifiers.matches_logically(cmd),
                 i.key_pressed(Key::Comma) && i.modifiers.matches_logically(cmd),
-                i.key_pressed(Key::Q) && i.modifiers.matches_logically(cmd),
             )
         });
 
@@ -284,9 +292,6 @@ impl ColimaUiApp {
         }
         if cmd_comma {
             self.open_sheet(ctx, || ActiveModal::Settings);
-        }
-        if cmd_q {
-            self.request_quit(ctx);
         }
     }
 
@@ -321,10 +326,17 @@ impl ColimaUiApp {
             &rt_handle,
             &mut self.confirm_quit,
         );
+        if self.active_modal.is_none() && !self.confirm_quit {
+            self.active_modal = self.modal_before_quit.take();
+        }
     }
 
     pub fn render_popover_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
+            self.request_quit(&ctx);
+            return;
+        }
         let mode = self.settings.lock().expect("settings lock").data.appearance_mode;
         let palette = apply_theme(&ctx, mode);
         let rt_handle = self.rt.handle().clone();
@@ -353,19 +365,31 @@ impl ColimaUiApp {
                 self.hide_popover();
                 self.show_main_window(&ctx);
             }
-            PopoverIntent::Quit => {
-                self.hide_popover();
-                self.request_quit(&ctx);
-            }
+            PopoverIntent::Quit => self.request_quit(&ctx),
         }
     }
 }
 
 impl eframe::App for ColimaUiApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // A native close already exits eframe. Only veto it while asking for confirmation.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.allow_quit(ctx) {
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
+            }
+            return;
+        }
+        if self.confirm_quit {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
+            self.request_quit(ctx);
+            return;
+        }
+
         if self.enable_tray && !self.tray_init_attempted {
             self.tray_init_attempted = true;
-            match TrayController::initialize(ctx) {
+            match TrayController::initialize(ctx, self.rt.handle()) {
                 Ok(controller) => self.tray = Some(controller),
                 Err(err) => tracing::warn!("Tray icon unavailable: {err}"),
             }
@@ -394,17 +418,20 @@ impl eframe::App for ColimaUiApp {
         }
 
         self.handle_tray_actions(ctx);
-        self.handle_shortcuts_and_close(ctx);
+        self.handle_shortcuts(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.confirm_quit {
+            return;
+        }
         self.render_root_ui(ui);
 
         if self.show_popover {
             let ctx = ui.ctx().clone();
             let popover_id = ViewportId::from_hash_of("colima_menubar_popover");
             let builder = ViewportBuilder::default()
-                .with_title("Colima UI")
+                .with_title("Colima")
                 .with_inner_size([360.0, 600.0])
                 .with_min_inner_size([360.0, 600.0])
                 .with_always_on_top();

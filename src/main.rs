@@ -24,7 +24,7 @@ fn main() {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1280.0, 860.0]) // refitted to the screen on the first frames (app.rs)
         .with_min_inner_size([1080.0, 680.0])
-        .with_title("Colima UI")
+        .with_title("Colima")
         // The sidebar runs under the traffic lights, as in the design mockup.
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
@@ -40,11 +40,11 @@ fn main() {
     };
 
     if let Err(err) = eframe::run_native(
-        "Colima UI",
+        "Colima",
         native_options,
         Box::new(|cc| Ok(Box::new(ColimaUiApp::live(&cc.egui_ctx)))),
     ) {
-        eprintln!("Failed to launch Colima UI: {err}");
+        eprintln!("Failed to launch Colima: {err}");
         std::process::exit(1);
     }
 }

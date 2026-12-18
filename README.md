@@ -1,4 +1,4 @@
-# Colima UI
+# Colima
 
 Native macOS menu bar and desktop application for managing [Colima](https://github.com/abiosoft/colima) profiles, containers, and images without leaving the GUI.
 
@@ -32,21 +32,22 @@ Built in pure Rust (`eframe` / `egui`, `tray-icon`, `tokio`) for macOS 14 Sonoma
   - Keyboard shortcuts: `⌘N` New profile, `⌘R` Refresh, `⌘L` Logs, `⌘,` Settings, `⌘Q` Quit
   - Launch at Login via `~/Library/LaunchAgents/com.colimaui.app.plist`
   - Binary path overrides in Settings (`colima` / `docker`)
-  - Quit confirmation prompt when background operations are active
+  - Closing the main window with the red button quits the app, including its menu bar icon. Running VMs and containers stay up.
+  - If an operation is in progress, choose **Keep Open** to let it finish or **Quit Anyway** to exit.
 
 ## Runtime Dependencies
 
-Colima UI invokes the external `colima` and `docker` CLIs directly. Install both via Homebrew:
+The desktop app invokes the external `colima` and `docker` CLIs directly. Install both via Homebrew:
 
 ```bash
 brew install colima docker
 ```
 
-If `colima` is not found in `/opt/homebrew/bin` or `/usr/local/bin`, Colima UI displays an onboarding screen with installation instructions and lets you configure custom binary paths in **Settings**.
+If `colima` is not found in `/opt/homebrew/bin` or `/usr/local/bin`, the app displays an onboarding screen with installation instructions and lets you configure custom binary paths in **Settings**.
 
 ## Architecture
 
-Colima UI follows a strict 5-layer unidirectional architecture where each layer only communicates with the layer immediately below it:
+The app follows a strict 5-layer unidirectional architecture where each layer only communicates with the layer immediately below it:
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -113,4 +114,4 @@ cargo clippy --all-targets -- -D warnings
   --notary-profile "colima-ui-notary"
 ```
 
-Output artifacts are written to `build/release/` (`ColimaUI.app` and `ColimaUI-<version>.dmg`) along with a SHA-256 checksum.
+Output artifacts are written to `build/release/` (`Colima.app` and `Colima-<version>.dmg`) along with a SHA-256 checksum.

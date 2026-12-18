@@ -6,8 +6,8 @@
 
 ---
 
-**Project:** Colima UI
-**Updated:** 2026-12-16 (Design System v2 — macOS-native minimal)
+**Project:** Colima
+**Updated:** 2026-12-18
 **Category:** Developer Tool / IDE
 **Design Dials:** Motion 3/10 (Subtle) | Density 8/10 (Dense / Dashboard)
 
@@ -17,39 +17,38 @@
 
 ### Direction
 
-macOS-native minimal: neutral system grays, white cards, system blue accent, SF Pro type,
-restrained color used only for status. Think System Settings / Xcode, not a web dashboard.
-No gradients, no lavender tints, no decorative borders. Structure stays: Profile → Overview /
-Config / Logs, Containers, Images & Volumes.
+Use neutral gray backgrounds, soft shadows and translucent resource cards.
+The profile header blends blue into mint and warm yellow. Its title stays on the dark
+part of the gradient. Keep the tints quieter on list pages and in the menu bar.
+Pair each status color with a text label.
 
-### Color Palette
+### Color palette
 
-Code: `src/core/theme.rs` (`ColimaPalette::light` / `dark`). Light values:
+`src/core/theme.rs` defines both appearances. Use `sky_color` for the header,
+`glass` and `glass_edge` for the translucent cards, and `chip_colors` for badges.
+Use black primary buttons in light mode and mint primary buttons in dark mode.
 
-| Role | Hex | Palette field |
-|------|-----|---------------|
-| Accent (focus, selection, links) | `#007AFF` / text `#0066CC` | `accent`, `accent_text` |
-| Primary button fill | `#0071E3`, white text | `accent_button`, `on_accent` |
-| Canvas (page) | `#F5F5F7` | `canvas_background` |
-| Sidebar | `#ECECEE` | `shell_background` |
-| Card | `#FFFFFF`, 1px hairline border | `surface`, `border` |
-| Inset / tile | `#F2F2F4` | `surface_inset` |
-| Field / input fill | `#FFFFFF` | `field_fill` |
-| Text | `#1D1D1F` / `#4A4A4F` / `#69696E` | `text_primary` / `text_secondary` / `text_muted` |
-| Divider / outline / control | `#E5E5EA` / `#D1D1D6` / `#8E8E93` | `border` / `border_strong` / `control_border` |
-| Running pill | `#E4F6E9` text `#1E7B3C` | `running_fill` / `running_text` |
-| Stopped pill | `#EDEDEF` text `#48484A` | `stopped_fill` / `stopped_text` |
-| Warning pill | `#FFF3DC` text `#8A5200` | `warning_fill` / `warning_text` |
-| Destructive tonal | `#FBE9E8` text `#D70015` | `destructive_fill` / `destructive` |
-| Destructive button | `#D70015`, white text | `destructive_button` / `on_destructive` |
-| Disabled control | fill `#E9E9EB`, text `#636366` | `disabled_fill` / `disabled_text` |
-| Selected sidebar row | black @ 16 alpha | `sidebar_selected_fill` |
-| Console | `#232326` | `console_background` |
+| Role | Light | Dark | Palette field |
+|------|-------|------|---------------|
+| Canvas | `#ECEDED` | `#16191D` | `canvas_background` |
+| Sidebar | `#F3F4F4` | `#1E2328` | `shell_background` |
+| Card | `#FBFBFB` | `#262C32` | `surface` |
+| Inset | `#EFF0F0` | `#33393F` | `surface_inset` |
+| Main text | `#12171A` | `#F7FAF9` | `text_primary` |
+| Secondary text | `#444D52` | `#C9D1D4` | `text_secondary` |
+| Primary buttons and selected segments | `#12191C` | `#A6F3E8` | `accent_button` |
+| CPU and focus | `#269DE7` | `#5CBFFF` | `accent` |
+| Memory and images | `#26B994` | `#7DE8BE` | `memory_tint` |
+| Storage and volumes | `#F5946B` | `#FFB296` | `disk_tint` |
+| Runtime and containers | `#1EBCAC` | `#72EDDA` | `accent_cyan` |
+| Running | `#06A87B` | `#59F1C3` | `running_dot` |
+| Stopped | `#ED795D` | `#FFB599` | `stopped_dot` |
+| Destructive actions | `#BF3829` | `#BD382C` | `destructive_button` |
+| Console | `#F8FAFA` | `#202529` | `console_background` |
 
-Dark mode mirrors these roles with system-dark neutrals: canvas `#1A1A1C`, sidebar `#222224`,
-card `#262628`, elevated `#2C2C2E`, inset `#313133`, accent `#0A84FF` (button `#0A6FDB`),
-text `#F2F2F4` / `#C7C7CC` / `#A0A0A6`. The contrast test in `tests/ui_smoke_tests.rs` guards
-both modes (4.5:1).
+The CPU and memory rings show the configured share of the host. They keep their
+category colors when the VM is stopped. On narrow cards the percentage remains
+visible when there is too little room for the ring.
 
 ### Typography
 
@@ -59,8 +58,8 @@ both modes (4.5:1).
   rewritten to typo metrics.
 - **Code font:** SF Mono; `mono_semibold_family()` is SF Mono at wght 600 for emphasized
   values and console lines.
-- **Scale:** page title 26 Bold; sheet title 20 SemiBold (sections 15); card title 15–17 SemiBold;
-  stat value 24 Medium; buttons 13 Medium/SemiBold; body 13; captions 11–12, uppercase
+- **Scale:** profile title 28 SemiBold, page title 26 Bold; sheet title 20 SemiBold (sections 15); card title 15–17 SemiBold;
+  stat value 26 Medium; buttons 13 Medium/SemiBold; body 13; captions 11–12, uppercase
   captions with letter spacing. No text below 11px.
 
 ### Layout and Spacing
@@ -72,7 +71,7 @@ both modes (4.5:1).
 | Page margins | 28 horizontal, 20 top |
 | Section gap | 16 between header, tabs and card rows |
 | Card gap | 16 between cards; card padding 20 |
-| Radius | window 18, card 14, control 10, tile 10, chips/badges 6, copy buttons capsule |
+| Radius | window 18, sky header 28, card 22, control 15, tile 16, chips/badges 14, copy buttons capsule |
 | Heights | control 30, icon button 28, tabs track 32, list row 44 |
 
 Spacing uses the 8pt grid (`ColimaMetrics::XS/SM/MD/LG/XL`).
@@ -89,7 +88,7 @@ nested cards — one level of card only.
 - Every focusable control draws a visible focus ring (`paint_focus_ring`).
 - Text contrast is at least 4.5:1 in light and dark mode; disabled controls stay legible
   (`disabled_text` on `disabled_fill` >= 4.5:1). `tests/ui_smoke_tests.rs` checks the palette.
-- Color is reserved for status and the single primary action per view.
+- Pair category colors with labels or icons. Give the primary action a solid high-contrast fill.
 - Avoid nested cards: at most one card level; inner groups use inset fills or dividers.
 - Long text truncates (with a hover tooltip) inside a width that leaves room for the
   controls beside it; it never pushes badges or buttons off their place.
@@ -100,7 +99,7 @@ nested cards — one level of card only.
 
 - **Chips and badges** (`meta_chip`, `status_pill`, `profile_status_badge`,
   `container_state_badge`): one size: 12px Medium (mono only for identifiers), padding
-  8x3, radius 6, 3px status dot.
+  8x3, radius 14, 3px status dot.
 - **`inset_tile`**: the panel for content that already sits inside a card (inspector
   stats, inspect sections, charts): inset fill, hairline border, no shadow.
 - **`stat_card` / `sparkline_chart_card`**: built on `inset_tile`; values wrap but are laid
@@ -108,6 +107,6 @@ nested cards — one level of card only.
 - **`port_chip`**: published port that opens in the browser; mono label plus a drawn
   external-link icon, hover fill, focus ring, disabled while the container is stopped.
 - **`notice_banner`**: drawn alert / check-circle icon and a compact Dismiss button.
-- **Sidebar**: the selected profile is a light card with its nav (Overview, Containers,
+- **Sidebar**: the selected profile is a translucent card with its nav (Overview, Containers,
   Images); other profiles are borderless rows (dot, name, runtime chip, tinted play/stop,
   one-line summary with the status for stopped profiles).

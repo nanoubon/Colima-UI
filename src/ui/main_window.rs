@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use egui::{
-    Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Pos2, Rect,
+    Align, ComboBox, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel,
     RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
@@ -12,9 +12,9 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
-use crate::ui::components::{caption_text, compact_icon_button, paint_focus_ring, paint_icon};
+use crate::ui::components::{brand_mark, caption_text, compact_icon_button, paint_focus_ring, paint_icon};
 use crate::ui::components::{
-    empty_state, icon_button, meta_chip, notice_banner, primary_button,
+    empty_state, icon_button, meta_chip, notice_banner, paint_sky, primary_button,
     NoticeKind, UiIcon,
 };
 use crate::ui::containers_view::{render_containers_view, ContainersUiState};
@@ -89,48 +89,43 @@ pub fn render_main_window(
         return;
     }
 
-    // Sidebar geometry measured from design-system/colima-ui/pages/overview-mockup.png.
     Panel::left("command_rail_sidebar")
         .resizable(true)
-        .default_size(272.0)
+        .default_size(264.0)
         .size_range(248.0..=320.0)
         .frame(
             Frame::new()
                 .fill(palette.shell_background)
-                .inner_margin(Margin { left: 25, right: 26, top: 55, bottom: 25 }),
+                .inner_margin(Margin { left: 16, right: 16, top: 44, bottom: 20 }),
         )
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             // Brand header
             ui.horizontal(|ui| {
-                let (mark, _) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
-                ui.painter().rect_filled(mark, CornerRadius::same(9), palette.accent_button);
-                paint_icon(ui.painter(), mark.shrink(5.0), UiIcon::Layers, palette.on_accent);
-                ui.add_space(13.0);
+                brand_mark(ui, palette, 42.0);
+                ui.add_space(10.0);
                 ui.vertical(|ui| {
                     ui.add_space(1.0);
                     ui.label(
-                        RichText::new("Colima UI")
-                            .size(18.0)
-                            .family(Weight::SemiBold.family())
+                        RichText::new("Colima")
+                            .size(20.0)
+                            .family(Weight::Bold.family())
                             .color(palette.text_primary),
                     );
-                    let status_text = if running_count > 0 {
-                        format!("{running_count} Active")
-                    } else {
-                        "Idle".to_string()
-                    };
-                    ui.label(RichText::new(status_text).size(13.0).color(palette.text_secondary));
+                    let status_text = format!("{running_count} of {} running", profiles.len());
+                    ui.label(RichText::new(status_text).size(12.0).color(
+                        if running_count > 0 { palette.running_text } else { palette.text_secondary },
+                    ));
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, palette, UiIcon::Refresh, "Refresh profiles (⌘R)", true, None).clicked() {
+                    if icon_button(ui, palette, UiIcon::Refresh, "Refresh profiles (⌘R)", true, Some(palette.accent)).clicked() {
                         let store = Arc::clone(profile_store);
                         rt.spawn(async move { store.refresh(false).await });
                     }
                 });
             });
 
-            ui.add_space(26.0);
+            ui.add_space(18.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
                 ui.label(caption_text("VIRTUAL MACHINES", palette.text_secondary));
@@ -140,7 +135,7 @@ pub fn render_main_window(
                     }
                 });
             });
-            ui.add_space(14.0);
+            ui.add_space(8.0);
 
             // Bottom dock: divider, docker context, host summary
             Panel::bottom("sidebar_bottom_dock")
@@ -148,9 +143,9 @@ pub fn render_main_window(
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
-                    ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border);
-                    ui.add_space(26.0);
+                    let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border_strong);
+                    ui.add_space(18.0);
                     if !docker_contexts.is_empty() {
                         let current_name = docker_contexts
                             .iter()
@@ -160,11 +155,12 @@ pub fn render_main_window(
                         let mut selected = current_name.clone();
                         ui.horizontal(|ui| {
                             ui.set_min_height(30.0);
-                            let label = ui.label(RichText::new("Context").size(14.0).family(Weight::Medium.family()).color(palette.text_secondary));
+                            let label = ui.label(RichText::new("Context").size(13.0).family(Weight::Medium.family()).color(palette.text_secondary));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ComboBox::from_id_salt("sidebar_docker_context")
                                     .selected_text(RichText::new(&selected).monospace().size(13.0))
-                                    .width(104.0)
+                                    .width(128.0)
+                                    .truncate()
                                     .height(30.0)
                                     .icon({
                                         let color = palette.text_secondary;
@@ -192,8 +188,8 @@ pub fn render_main_window(
                             ui.label(RichText::new(host_label).size(14.0).family(Weight::SemiBold.family()).color(palette.text_primary));
                             ui.add_space(3.0);
                             ui.label(
-                                RichText::new(format!("{}C · {} GB RAM", host.cpu_count, host.memory_gb))
-                                    .size(13.0)
+                                RichText::new(format!("{} cores · {} GB", host.cpu_count, host.memory_gb))
+                                    .size(12.0)
                                     .family(mono_semibold_family())
                                     .color(palette.text_secondary),
                             );
@@ -210,7 +206,7 @@ pub fn render_main_window(
                                 AppearanceMode::System => UiIcon::Monitor,
                             };
                             let mode_tip = format!("Appearance: {} (click to switch)", mode.label());
-                            if icon_button(ui, palette, mode_icon, &mode_tip, true, None).clicked() {
+                            if icon_button(ui, palette, mode_icon, &mode_tip, true, Some(mode_icon.tint(palette))).clicked() {
                                 mode = mode.cycle_next();
                                 settings.lock().expect("settings lock").set_appearance_mode(mode);
                             }
@@ -234,7 +230,7 @@ pub fn render_main_window(
                         image_store,
                         rt,
                     );
-                    ui.add_space(12.0);
+                    ui.add_space(6.0);
                 }
             });
         });
@@ -268,6 +264,10 @@ pub fn render_main_window(
             } else if let Some(ref profile) = selected_profile {
                 let effective_selection = sidebar_selection
                     .unwrap_or_else(|| SidebarSelection::Overview(profile.name.clone()));
+                let profile_page = matches!(effective_selection, SidebarSelection::Overview(_));
+                let area = ui.available_rect_before_wrap().shrink(12.0);
+                let sky = area.with_max_y(area.top() + if profile_page { 264.0 } else { 192.0 });
+                paint_sky(ui, palette, sky, if profile_page { 1.0 } else { 0.14 });
                 match effective_selection {
                     SidebarSelection::Overview(_) => {
                         render_profile_detail(
@@ -373,58 +373,78 @@ fn render_sidebar_profile_card(
 
     // Only the selected profile gets a card; the others are quiet rows.
     let (fill, stroke) = if is_current {
-        (palette.surface, Stroke::new(1.0, palette.border))
+        (palette.glass(), Stroke::new(1.0, palette.glass_edge()))
     } else {
-        (egui::Color32::TRANSPARENT, Stroke::NONE)
+        (egui::Color32::TRANSPARENT, Stroke::new(1.0, egui::Color32::TRANSPARENT))
     };
     Frame::new()
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
-        .inner_margin(Margin { left: 12, right: 8, top: 8, bottom: 8 })
+        .inner_margin(Margin { left: 8, right: 8, top: 8, bottom: 8 })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.horizontal(|ui| {
-                ui.set_min_height(28.0);
-                let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
-                ui.add_space(8.0);
-                let action_w = 32.0;
-                let chip_w = if profile.runtime.as_deref().is_some_and(|r| !r.is_empty()) { 92.0 } else { 0.0 };
-                ui.allocate_ui_with_layout(
-                    Vec2::new((ui.available_width() - action_w - chip_w).max(40.0), 28.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        let name_resp = ui
-                            .add(
-                                egui::Label::new(
-                                    RichText::new(&profile.name)
-                                        .size(14.0)
-                                        .family(Weight::SemiBold.family())
-                                        .color(palette.text_primary),
-                                )
-                                .truncate()
-                                .sense(Sense::click()),
-                            )
-                            .on_hover_text(&profile.name);
-                        name_resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Link, true, format!("Show {}", profile.name))
+                // A single target for the name, runtime and summary. Keep power controls separate.
+                let size = Vec2::new(ui.available_width() - 34.0, 44.0);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let response = response.on_hover_cursor(CursorIcon::PointingHand);
+                response.widget_info(|| egui::WidgetInfo::labeled(
+                    egui::Role::Link, true, format!("Show {}", profile.name),
+                ));
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, 7, palette.surface_hover);
+                }
+                paint_focus_ring(ui, palette, rect, &response, 7);
+                if response.clicked() {
+                    profile_store.state().sidebar_selection =
+                        Some(SidebarSelection::Overview(profile.name.clone()));
+                }
+                let specs = hardware_summary(profile);
+                let summary = specs.join(" · ");
+                let details = [Some(summary.as_str()), profile.arch.as_deref()]
+                    .into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                response.on_hover_text(format!("{} · {}\n{details}", profile.name, profile.status.as_str()));
+
+                let mut info = ui.new_child(egui::UiBuilder::new()
+                    .max_rect(rect.shrink2(Vec2::new(5.0, 1.0)))
+                    .layout(Layout::top_down(Align::LEFT)));
+                info.spacing_mut().interact_size.y = 0.0;
+                info.horizontal(|ui| {
+                    ui.set_min_height(24.0);
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 3.5, dot_color);
+                    ui.add_space(7.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(runtime) = profile.runtime.as_deref().filter(|s| !s.is_empty()) {
+                            meta_chip(ui, palette, runtime, false, Some(palette.accent_cyan));
+                            ui.add_space(6.0);
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let name = RichText::new(&profile.name).size(14.0)
+                                .family(Weight::SemiBold.family()).color(palette.text_primary);
+                            ui.add(egui::Label::new(name).truncate().selectable(false));
                         });
-                        if name_resp.hovered() {
-                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                        }
-                        if name_resp.clicked() {
-                            profile_store.state().sidebar_selection =
-                                Some(SidebarSelection::Overview(profile.name.clone()));
-                        }
-                    },
-                );
+                    });
+                });
+                info.add_space(2.0);
+                info.horizontal(|ui| {
+                    ui.add_space(15.0);
+                    let text = if profile.is_running() {
+                        summary
+                    } else {
+                        let status = profile.status.as_str();
+                        let hardware = specs[..specs.len().min(2)].join(" · ");
+                        if hardware.is_empty() { status.to_owned() } else { format!("{status} · {hardware}") }
+                    };
+                    let label = RichText::new(text).size(12.0).color(palette.text_secondary);
+                    ui.add(egui::Label::new(label).truncate().selectable(false));
+                });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
                     if is_in_flight {
                         ui.add_sized(Vec2::splat(28.0), egui::Spinner::new());
                     } else if profile.is_running() {
-                        if compact_icon_button(ui, palette, UiIcon::Stop, "Stop profile", true, Some(palette.accent)).clicked() {
+                        if compact_icon_button(ui, palette, UiIcon::Stop, "Stop profile", true, Some(palette.stopped_dot)).clicked() {
                             let store = Arc::clone(profile_store);
                             let pname = profile.name.clone();
                             rt.spawn(async move { store.stop(&pname).await });
@@ -439,30 +459,8 @@ fn render_sidebar_profile_card(
                         let pname = profile.name.clone();
                         rt.spawn(async move { store.start(&pname).await });
                     }
-                    if let Some(ref rt_name) = profile.runtime
-                        && !rt_name.is_empty()
-                    {
-                        meta_chip(ui, palette, rt_name, false, None);
-                    }
                 });
             });
-            let mut summary = hardware_summary(profile);
-            if !profile.is_running() {
-                summary = if summary.is_empty() {
-                    profile.status.as_str().to_string()
-                } else {
-                    format!("{} · {summary}", profile.status.as_str())
-                };
-            }
-            if !summary.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(summary).size(12.0).color(palette.text_secondary))
-                            .truncate(),
-                    );
-                });
-            }
             if !is_current {
                 return;
             }
@@ -470,39 +468,30 @@ fn render_sidebar_profile_card(
             ui.add_space(8.0);
             let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border);
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             sidebar_nav_row(
                 ui,
                 palette,
-                UiIcon::Monitor,
-                "Overview",
                 SidebarSelection::Overview(profile.name.clone()),
                 current_selection,
                 None,
-                if profile.is_running() { None } else { Some(profile.status.as_str()) },
                 profile_store,
             );
             if profile.is_running() {
                 sidebar_nav_row(
                     ui,
                     palette,
-                    UiIcon::Cube,
-                    "Containers",
                     SidebarSelection::Containers(profile.name.clone()),
                     current_selection,
                     running_container_count.filter(|&n| n > 0),
-                    None,
                     profile_store,
                 );
                 sidebar_nav_row(
                     ui,
                     palette,
-                    UiIcon::Layers,
-                    "Images",
                     SidebarSelection::Images(profile.name.clone()),
                     current_selection,
                     image_count,
-                    None,
                     profile_store,
                 );
             }
@@ -515,39 +504,37 @@ fn small_outline_button(ui: &mut Ui, palette: &ColimaPalette, label: &str) -> eg
     let btn = egui::Button::new(
         RichText::new(label).size(13.0).family(Weight::Medium.family()).color(palette.accent_text),
     )
-    .fill(palette.surface)
-    .stroke(Stroke::new(1.0, palette.border))
+    .fill(palette.tinted_surface(palette.accent))
+    .stroke(Stroke::new(1.0, palette.accent.gamma_multiply(0.35)))
     .corner_radius(CornerRadius::same(ColimaMetrics::PILL_RADIUS))
     .min_size(Vec2::new(64.0, 28.0));
     let resp = ui.add(btn);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
+    paint_focus_ring(ui, palette, resp.rect, &resp, ColimaMetrics::PILL_RADIUS);
     resp
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sidebar_nav_row(
     ui: &mut Ui,
     palette: &ColimaPalette,
-    icon: UiIcon,
-    title: &str,
     target: SidebarSelection,
     current_selection: Option<&SidebarSelection>,
     badge_count: Option<usize>,
-    status_label: Option<&str>,
     profile_store: &Arc<ProfileStore>,
 ) {
+    let (icon, title) = match &target {
+        SidebarSelection::Overview(_) => (UiIcon::Monitor, "Overview"),
+        SidebarSelection::Containers(_) => (UiIcon::Cube, "Containers"),
+        SidebarSelection::Images(_) => (UiIcon::Layers, "Images"),
+    };
     let is_selected = current_selection == Some(&target);
-    let desired = Vec2::new(ui.available_width().max(80.0), 30.0);
+    let desired = Vec2::new(ui.available_width().max(80.0), 34.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     let fill = if is_selected {
-        if palette.is_dark {
-            palette.surface_hover
-        } else {
-            palette.surface_inset
-        }
+        palette.hero_glow_idle
     } else if resp.hovered() {
         palette.surface_hover
     } else {
@@ -555,31 +542,18 @@ fn sidebar_nav_row(
     };
 
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(7), fill);
-    if is_selected {
-        let bar_rect = Rect::from_center_size(
-            Pos2::new(rect.left() + 3.5, rect.center().y),
-            Vec2::new(3.0, 16.0),
-        );
-        painter.rect_filled(bar_rect, CornerRadius::same(2), palette.accent);
-    }
-
-    paint_focus_ring(ui, palette, rect, &resp, 7);
+    painter.rect_filled(rect, CornerRadius::same(17), fill);
+    paint_focus_ring(ui, palette, rect, &resp, 17);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_selected, title));
 
     let inner_rect = rect.shrink2(Vec2::new(8.0, 2.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(count) = badge_count {
-                meta_chip(
-                    ui,
-                    palette,
-                    &count.to_string(),
-                    true,
-                    Some(palette.running_dot),
-                );
-            } else if let Some(lbl) = status_label {
-                ui.label(RichText::new(lbl).size(13.0).color(palette.text_secondary));
+                let tint = if is_selected { palette.text_primary } else { palette.text_secondary };
+                let label = RichText::new(count.to_string()).size(12.0)
+                    .family(Weight::Medium.family()).color(tint);
+                ui.add(egui::Label::new(label).selectable(false));
             }
             let rem_w = ui.available_width().max(40.0);
             ui.allocate_ui_with_layout(
@@ -588,11 +562,11 @@ fn sidebar_nav_row(
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     let (color, weight) = if is_selected {
-                        (palette.accent_text, Weight::SemiBold)
+                        (palette.text_primary, Weight::SemiBold)
                     } else {
                         (palette.text_secondary, Weight::Regular)
                     };
-                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
                     paint_icon(ui.painter(), icon_rect, icon, color);
                     ui.add(
                         egui::Label::new(RichText::new(title).size(13.0).family(weight.family()).color(color))
@@ -611,10 +585,10 @@ fn sidebar_nav_row(
     }
 }
 
-fn hardware_summary(profile: &ColimaProfile) -> String {
+fn hardware_summary(profile: &ColimaProfile) -> Vec<String> {
     let mut parts = Vec::new();
     if let Some(cpus) = profile.cpus {
-        parts.push(format!("{cpus}C"));
+        parts.push(format!("{cpus} CPU"));
     }
     if let Some(mem) = profile.formatted_memory() {
         parts.push(mem);
@@ -622,11 +596,7 @@ fn hardware_summary(profile: &ColimaProfile) -> String {
     if let Some(disk) = profile.formatted_disk() {
         parts.push(disk);
     }
-    if let Some(ref arch) = profile.arch {
-        parts.push(arch.clone());
-    }
-    // Keep each value whole and wrap before a separator, never after it.
-    parts.iter().map(|p| p.replace(' ', "\u{a0}")).collect::<Vec<_>>().join(" ·\u{a0}")
+    parts
 }
 
 fn ensure_valid_selection(profile_store: &Arc<ProfileStore>) {

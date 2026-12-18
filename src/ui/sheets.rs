@@ -240,7 +240,7 @@ pub fn render_active_modal(
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "One or more Colima, container, or image operations are currently in progress. Keep Colima UI running in the background to let them finish, or quit anyway?",
+                        "Quitting now may interrupt an operation in progress. Keep the app open to let it finish.",
                     )
                     .size(14.0)
                     .color(palette.text_secondary),
@@ -248,13 +248,13 @@ pub fn render_active_modal(
                 .wrap(),
             );
             sheet_footer(ui, |ui| {
-                if primary_button(ui, palette, "Continue in Background").clicked() {
+                if primary_button(ui, palette, "Keep Open").clicked() {
                     close_modal = true;
                 }
                 if destructive_button_enabled(ui, palette, "Quit Anyway", true, true).clicked() {
                     *confirm_quit = true;
                     close_modal = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 }
             });
         }),
@@ -1378,7 +1378,7 @@ pub fn render_settings_sheet(
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Colima UI").size(16.0).family(Weight::SemiBold.family()));
+                    ui.label(RichText::new("Colima").size(16.0).family(Weight::SemiBold.family()));
                     meta_chip(
                         ui,
                         palette,
@@ -1420,8 +1420,8 @@ pub fn render_settings_sheet(
         ui,
         palette,
         &mut launch_at_login,
-        "Launch Colima UI at login",
-        "Launch Colima UI at login",
+        "Launch Colima at login",
+        "Launch Colima at login",
         true,
     )
     .changed()

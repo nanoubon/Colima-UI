@@ -5,6 +5,7 @@ use egui::{
     ScrollArea, Ui, Vec2,
 };
 
+use crate::core::format::ByteSizeParser;
 use crate::core::theme::{mono_semibold_family, ColimaMetrics, ColimaPalette, Weight};
 use crate::models::container::RunContainerConfig;
 use crate::models::image::{DockerImage, DockerVolume, PullProgress};
@@ -18,6 +19,7 @@ use crate::ui::components::{
     launchpad_tile, meta_chip, notice_banner, primary_button, primary_button_enabled, search_input,
     secondary_button, secondary_button_enabled, section_header, segmented_control, status_pill,
     styled_checkbox, styled_text_input, NoticeKind, UiIcon, BUTTON_HEIGHT,
+    bounded_label, profile_identifier, PAGE_HEADER, PAGE_BODY,
 };
 use crate::ui::sheets::{
     ActiveModal, DestructiveActionKind, DestructiveConfirmation, ImageInspectSheetState,
@@ -190,15 +192,14 @@ pub fn render_images_view(
         ui_state.show_prune_notice = last_prune_notice.is_some();
     }
 
-    // Page layout follows the Overview (design-system/colima-ui/pages/overview-mockup.png).
     ui.spacing_mut().item_spacing.y = 0.0;
-    let page_margin = Margin { left: 34, right: 32, top: 33, bottom: 0 };
-    Frame::new().inner_margin(page_margin).show(ui, |ui| {
+    Frame::new().inner_margin(PAGE_HEADER).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
-            ui.spacing_mut().item_spacing.x = 13.0;
-            ui.label(heading_text("Images").size(28.0).color(palette.text_primary));
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.label(heading_text("Images").size(26.0).color(palette.text_primary));
+            profile_identifier(ui, palette, &profile.name, 180.0);
             meta_chip(
                 ui,
                 palette,
@@ -209,12 +210,11 @@ pub fn render_images_view(
                 true,
                 Some(palette.memory_tint),
             );
-            ui.spacing_mut().item_spacing.x = 6.0;
-            meta_chip(ui, palette, &profile.name, true, Some(palette.accent));
+
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+                ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
                 if secondary_button(ui, palette, "Refresh").clicked() {
                     let ctr_store = Arc::clone(container_store);
                     let img_store = Arc::clone(image_store);
@@ -289,12 +289,11 @@ pub fn render_images_view(
                 });
             });
         });
-        ui.add_space(26.0);
+        ui.add_space(ColimaMetrics::SECTION_GAP);
     });
 
     ScrollArea::vertical().show(ui, |ui| {
-        let margin = Margin { left: 34, right: 32, top: 0, bottom: 32 };
-        Frame::new().inner_margin(margin).show(ui, |ui| {
+        Frame::new().inner_margin(PAGE_BODY).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
 
             if let Some(err) = last_error {
@@ -314,33 +313,41 @@ pub fn render_images_view(
 
             if capabilities.supports_system_df && !total_disk_summary.is_empty() {
                 page_card(ui, palette, "Disk usage", |ui| {
-                    meta_chip(ui, palette, &total_disk_summary, true, Some(palette.disk_tint));
+                    let summary = RichText::new(&total_disk_summary).size(13.0).color(palette.text_secondary);
+                    bounded_label(ui, summary, ui.available_width() - 8.0);
                 }, |ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
+                    // Each bar is a share of the reported Docker total. Skip all bars if any size is unknown.
+                    let sizes: Option<Vec<_>> = disk_usage.iter()
+                        .map(|item| ByteSizeParser::parse_bytes(&item.size))
+                        .collect();
+                    let total = sizes.as_ref().map(|v| v.iter().map(|&n| n as f64).sum::<f64>());
+                    ui.spacing_mut().item_spacing.x = 20.0;
                     ui.columns(disk_usage.len(), |cols| {
-                        for (col, item) in cols.iter_mut().zip(&disk_usage) {
-                            Frame::new()
-                                .fill(palette.surface_inset)
-                                .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
-                                .inner_margin(Margin::same(16))
-                                .show(col, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.spacing_mut().item_spacing.y = 7.0;
-                                    ui.label(caption_text(
-                                        &item.usage_type.to_uppercase(),
-                                        palette.text_secondary,
-                                    ));
-                                    ui.label(
-                                        RichText::new(&item.size)
-                                            .size(21.0)
-                                            .family(mono_semibold_family())
-                                            .color(palette.text_primary),
-                                    );
-                                });
+                        for (index, (col, item)) in cols.iter_mut().zip(&disk_usage).enumerate() {
+                            let width = col.available_width();
+                            col.spacing_mut().item_spacing.y = 6.0;
+                            let title = caption_text(&item.usage_type.to_uppercase(), palette.text_secondary);
+                            bounded_label(col, title, width);
+                            let size = RichText::new(&item.size).size(21.0)
+                                .family(Weight::SemiBold.family()).color(palette.text_primary);
+                            bounded_label(col, size, width);
+                            if let (Some(sizes), Some(total)) = (&sizes, total) && total > 0.0 {
+                                let share = (sizes[index] as f64 / total) as f32;
+                                let tint = match item.usage_type.as_str() {
+                                    "Images" => palette.memory_tint,
+                                    "Containers" => palette.accent_cyan,
+                                    "Local Volumes" | "Volumes" => palette.disk_tint,
+                                    _ => palette.accent,
+                                };
+                                col.visuals_mut().extreme_bg_color = palette.tinted_surface(tint);
+                                col.add(ProgressBar::new(share).desired_width(width)
+                                    .desired_height(5.0).corner_radius(3).fill(tint))
+                                    .on_hover_text(format!("{:.1}% of reported disk usage", share * 100.0));
+                            }
                         }
                     });
                 });
-                ui.add_space(26.0);
+                ui.add_space(ColimaMetrics::SECTION_GAP);
             }
 
             page_card(ui, palette, "Local images", |ui| {
@@ -517,7 +524,7 @@ pub fn render_images_view(
                 }
             });
 
-            ui.add_space(26.0);
+            ui.add_space(ColimaMetrics::SECTION_GAP);
             let volumes_title = format!(
                 "Volumes ({})",
                 count_label(filtered_volumes.len(), volumes.len(), volumes_filtered)
@@ -633,7 +640,7 @@ fn page_card(
     header_right: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui),
 ) {
-    colima_card(ui, palette, 26, None, |ui| {
+    colima_card(ui, palette, 20, None, |ui| {
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         section_header(ui, palette, title, header_right);
@@ -827,7 +834,7 @@ fn render_image_row(
                                     .truncate(),
                                 )
                                 .on_hover_text(image.display_reference());
-                                meta_chip(ui, palette, &image.tag, true, None);
+                                meta_chip(ui, palette, &image.tag, true, Some(palette.memory_tint));
                                 if image.is_dangling() {
                                     status_pill(
                                         ui,
@@ -941,7 +948,7 @@ fn render_volume_row(
                                 )
                                 .on_hover_text(&vol.name);
                             });
-                            meta_chip(ui, palette, &vol.driver, true, None);
+                            meta_chip(ui, palette, &vol.driver, true, Some(palette.disk_tint));
                             if vol.in_use {
                                 status_pill(
                                     ui,
@@ -1070,7 +1077,7 @@ fn list_toolbar(
             segmented_control(ui, palette, &UsageFilter::ALL, filter, |f| f.label());
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+            ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
             if !selected.is_empty() {
                 let label = format!("Remove ({})", selected.len());
                 if destructive_button_enabled(ui, palette, &label, true, true).clicked() {

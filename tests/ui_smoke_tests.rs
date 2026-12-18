@@ -62,6 +62,50 @@ fn contrast_ratio(fg: egui::Color32, bg: egui::Color32) -> f64 {
 }
 
 #[test]
+fn sky_keeps_the_profile_title_and_glass_cards_readable() {
+    for p in [ColimaPalette::light(), ColimaPalette::dark()] {
+        for col in 0..=20 {
+            let x = col as f32 / 20.0;
+            assert_eq!(p.sky_color(x, 1.0), p.canvas_background);
+            for row in 0..=50 {
+                let y = row as f32 / 50.0;
+                let sky = p.sky_color(x, y);
+                if y <= 0.18 {
+                    assert!(contrast_ratio(egui::Color32::WHITE, sky) >= 4.5, "Title at {x}, {y}");
+                }
+                if y >= 0.42 {
+                    let card = composite_over(p.glass(), sky);
+                    for fg in [p.text_primary, p.text_secondary, p.accent_text, p.memory_text] {
+                        assert!(contrast_ratio(fg, card) >= 4.5, "{fg:?} on glass at {x}, {y}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn resource_categories_have_distinct_colors_and_readable_labels() {
+    use colima_ui::ui::components::UiIcon;
+
+    for palette in [ColimaPalette::dark(), ColimaPalette::light()] {
+        let mut fills = HashSet::new();
+        for icon in [UiIcon::Cpu, UiIcon::Memory, UiIcon::Drive, UiIcon::Cube] {
+            let tint = icon.tint(&palette);
+            let fill = palette.tinted_surface(tint);
+            let (chip, label, _) = palette.chip_colors(Some(tint));
+            assert_eq!(fill, chip);
+            assert_ne!(fill, palette.surface);
+            assert!(fills.insert(fill), "Duplicate resource color for {icon:?}");
+            for fg in [label, palette.text_primary, palette.text_secondary] {
+                assert!(contrast_ratio(fg, fill) >= 4.5, "{icon:?} {fg:?} on {fill:?}");
+            }
+            assert!(contrast_ratio(label, palette.surface_inset) >= 4.5);
+        }
+    }
+}
+
+#[test]
 fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
     for (mode_name, p) in [("dark", ColimaPalette::dark()), ("light", ColimaPalette::light())] {
         let text_checks = [
@@ -101,6 +145,9 @@ fn palette_meets_wcag_aa_contrast_in_dark_and_light_modes() {
                 "[{mode_name}] {label} contrast {ratio:.2}:1 is below 4.5:1 ({fg:?} on {bg:?})"
             );
         }
+
+        let nav_bg = composite_over(p.hero_glow_idle, p.surface);
+        assert!(contrast_ratio(p.accent_text, nav_bg) >= 4.5, "{mode_name} selected navigation");
 
         let selected_bg = composite_over(p.sidebar_selected_fill, p.shell_background);
         let ratio = contrast_ratio(p.text_primary, selected_bg);
@@ -531,4 +578,30 @@ fn creating_profile_stays_selected_until_colima_lists_it() {
         "the profile being created must stay selected so its start log is visible"
     );
     assert!(app.profile_store.state().profiles.iter().any(|p| p.name == "new-vm"), "and listed in the sidebar");
+}
+
+#[test]
+fn sidebar_selects_a_stopped_profile_without_starting_it_and_opens_logs() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    let (app, _dir) = make_test_app(false);
+    app.rt.block_on(app.profile_store.refresh(false));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1080.0, 680.0))
+        .with_context_setup(|ctx| ctx.set_fonts(colima_ui::core::theme::font_definitions()))
+        .build_ui_state(|ui, app| app.render_root_ui(ui), app);
+    harness.run_steps(3);
+    harness.get_by_label("Show work").click();
+    harness.run_steps(3);
+    {
+        let state = harness.state().profile_store.state();
+        assert_eq!(state.sidebar_selection, Some(SidebarSelection::Overview("work".into())));
+        assert!(!state.is_in_flight("work"));
+        assert!(state.profiles.iter().any(|p| p.name == "work" && p.status == ProfileStatus::Stopped));
+    }
+    harness.get_by_label("No recent output.");
+    harness.get_by_label("View Logs").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().profile_store.state().selected_profile_tab, ProfileTab::Logs);
 }

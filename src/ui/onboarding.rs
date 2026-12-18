@@ -36,7 +36,7 @@ pub fn render_onboarding(
                 brand_mark(ui, palette, 52.0);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.label(heading_text("Welcome to Colima UI").size(28.0));
+                    ui.label(heading_text("Welcome to Colima").size(28.0));
                     ui.add(
                         egui::Label::new(
                             RichText::new(

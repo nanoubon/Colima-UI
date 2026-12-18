@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::launch_at_login::LaunchAtLoginManager;
 
-/// User-selectable color appearance mode for Colima UI windows and menu bar popover.
+/// User-selectable color appearance mode for Colima windows and menu bar popover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum AppearanceMode {
     #[default]
@@ -62,6 +62,7 @@ pub struct AppSettings {
 
 impl AppSettings {
     pub fn live() -> Self {
+        // Keep the original support directory so upgrades retain user preferences.
         let settings_path = dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("/tmp"))
             .join("ColimaUI")

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::core::settings::AppSettings;
 
-/// External CLI binaries required or optionally used by Colima UI.
+/// External CLI binaries required or optionally used by Colima.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BinaryKind {
     Colima,

@@ -12,7 +12,7 @@ if [[ -n "${SSL_CERT_FILE:-}" && -z "${CARGO_HTTP_CAINFO:-}" ]]; then
 fi
 
 OUTPUT_DIR="${REPO_ROOT}/build/release"
-APP_NAME="ColimaUI.app"
+APP_NAME="Colima.app"
 BIN_NAME="colima-ui"
 VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' "${REPO_ROOT}/Cargo.toml")"
 if [[ -z "$VERSION" ]]; then
@@ -29,7 +29,7 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
-Build a Release .dmg for Colima UI (Rust) with optional Developer ID signing and notarization.
+Build a Release .dmg for Colima (Rust) with optional Developer ID signing and notarization.
 
 Options:
   --unsigned                  Build an unsigned/ad-hoc .dmg for local smoke testing (skips signing & notarization)
@@ -84,11 +84,10 @@ fi
 STAGING_DIR="${OUTPUT_DIR}/dmg-staging"
 ICONSET_DIR="${OUTPUT_DIR}/AppIcon.iconset"
 APP_DIR="${OUTPUT_DIR}/${APP_NAME}"
-DMG_NAME="ColimaUI-${VERSION}.dmg"
+DMG_NAME="Colima-${VERSION}.dmg"
 DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}"
 
 rm -rf "$APP_DIR" "$STAGING_DIR" "$ICONSET_DIR"
-rm -f "${OUTPUT_DIR}"/ColimaUI-*.dmg
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "$STAGING_DIR"
 
 echo "==> Building ${BIN_NAME} (Release)..."
@@ -118,8 +117,10 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
     <string>com.colimaui.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
+    <key>CFBundleDisplayName</key>
+    <string>Colima</string>
     <key>CFBundleName</key>
-    <string>Colima UI</string>
+    <string>Colima</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -176,7 +177,7 @@ ln -s /Applications "${STAGING_DIR}/Applications"
 
 echo "==> Creating ${DMG_NAME}..."
 hdiutil create \
-    -volname "Colima UI" \
+    -volname "Colima" \
     -srcfolder "$STAGING_DIR" \
     -ov \
     -format UDZO \

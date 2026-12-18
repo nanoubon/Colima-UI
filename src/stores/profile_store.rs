@@ -96,7 +96,7 @@ impl ProfileStoreState {
     }
 
     pub fn has_active_actions(&self) -> bool {
-        !self.in_flight_profiles.is_empty()
+        !self.in_flight_profiles.is_empty() || !self.in_flight_popover_containers.is_empty()
     }
 
     pub fn is_in_flight(&self, profile_name: &str) -> bool {

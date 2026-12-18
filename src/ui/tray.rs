@@ -34,14 +34,14 @@ pub struct TrayController {
 }
 
 impl TrayController {
-    pub fn initialize(ctx: &egui::Context) -> Result<Self, String> {
+    pub fn initialize(ctx: &egui::Context, rt: &tokio::runtime::Handle) -> Result<Self, String> {
         let icon = load_tray_icon()?;
         let menu = Menu::new();
         let open_popover = MenuItem::new("Toggle Menu Bar Popover", true, None);
         let open_window = MenuItem::new("Open Main Window", true, None);
         let new_profile = MenuItem::new("New Profile…", true, None);
         let settings = MenuItem::new("Settings…", true, None);
-        let quit = MenuItem::new("Quit Colima UI", true, None);
+        let quit = MenuItem::new("Quit Colima", true, None);
 
         let open_popover_id = open_popover.id().clone();
         let open_window_id = open_window.id().clone();
@@ -61,7 +61,7 @@ impl TrayController {
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("Colima UI")
+            .with_tooltip("Colima")
             .with_icon(icon)
             .build()
             .map_err(|e| format!("Failed to create tray icon: {e}"))?;
@@ -69,35 +69,33 @@ impl TrayController {
         let (tx, rx) = mpsc::channel();
         let ctx_clone = ctx.clone();
 
-        std::thread::Builder::new()
-            .name("colima-tray-listener".to_string())
-            .spawn(move || {
-                let menu_rx = MenuEvent::receiver();
-                let tray_rx = TrayIconEvent::receiver();
-                loop {
-                    let mut woke = false;
-                    while let Ok(ev) = tray_rx.try_recv() {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = ev
-                        {
-                            let _ = tx.send(TrayAction::TogglePopover);
-                            woke = true;
-                        }
-                    }
-                    while let Ok(ev) = menu_rx.try_recv() {
-                        let _ = tx.send(TrayAction::StartProfile(format!("__raw_menu__:{}", ev.id.0)));
+        // The app runtime cancels this listener on exit, along with the polling tasks.
+        rt.spawn(async move {
+            let menu_rx = MenuEvent::receiver();
+            let tray_rx = TrayIconEvent::receiver();
+            loop {
+                let mut woke = false;
+                while let Ok(ev) = tray_rx.try_recv() {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = ev
+                    {
+                        let _ = tx.send(TrayAction::TogglePopover);
                         woke = true;
                     }
-                    if woke {
-                        ctx_clone.request_repaint();
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-            })
-            .map_err(|e| format!("Failed to spawn tray listener: {e}"))?;
+                while let Ok(ev) = menu_rx.try_recv() {
+                    let _ = tx.send(TrayAction::StartProfile(format!("__raw_menu__:{}", ev.id.0)));
+                    woke = true;
+                }
+                if woke {
+                    ctx_clone.request_repaint_of(egui::ViewportId::ROOT);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        });
 
         Ok(Self {
             tray_icon,
@@ -175,7 +173,7 @@ impl TrayController {
             let _ = menu.append(&PredefinedMenuItem::separator());
         }
         let settings = MenuItem::with_id(self.settings_id.clone(), "Settings…", true, None);
-        let quit = MenuItem::with_id(self.quit_id.clone(), "Quit Colima UI", true, None);
+        let quit = MenuItem::with_id(self.quit_id.clone(), "Quit Colima", true, None);
         let _ = menu.append_items(&[&settings, &quit]);
 
         self.tray_icon.set_menu(Some(Box::new(menu)));

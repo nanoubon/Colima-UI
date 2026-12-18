@@ -20,6 +20,7 @@ use crate::ui::components::{
     search_input, secondary_button, secondary_button_enabled, section_header, segmented_control,
     sparkline_chart_card, stat_card, styled_checkbox, terminal_header, NoticeKind, UiIcon, port_chip,
     BUTTON_HEIGHT,
+    bounded_label, profile_identifier, PAGE_HEADER, PAGE_BODY,
 };
 use crate::ui::sheets::{ActiveModal, DestructiveActionKind, DestructiveConfirmation};
 
@@ -171,17 +172,18 @@ pub fn render_containers_view(
     let running_n = running_containers.len();
     let inactive_n = containers.len().saturating_sub(running_n);
 
-    // Page layout follows the Overview page (design-system/colima-ui/pages/overview-mockup.png).
     ui.spacing_mut().item_spacing.y = 0.0;
-    let page_margin = Margin { left: 34, right: 32, top: 33, bottom: 0 };
-    Frame::new().inner_margin(page_margin).show(ui, |ui| {
+    Frame::new().inner_margin(PAGE_HEADER).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+        ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(heading_text("Containers").size(28.0).color(palette.text_primary));
-            meta_chip(ui, palette, &profile.name, true, None);
+            ui.label(heading_text("Containers").size(26.0).color(palette.text_primary));
+            let compact_header = !selected_ids.is_empty() && ui.available_width() < 700.0;
+            if !compact_header {
+                profile_identifier(ui, palette, &profile.name, 130.0);
+            }
             if !containers.is_empty() {
                 meta_chip(
                     ui,
@@ -194,8 +196,8 @@ pub fn render_containers_view(
                         None
                     },
                 );
-                if inactive_n > 0 {
-                    meta_chip(ui, palette, &format!("{inactive_n} stopped"), true, None);
+                if inactive_n > 0 && !compact_header {
+                    meta_chip(ui, palette, &format!("{inactive_n} stopped"), true, Some(palette.stopped_dot));
                 }
             }
 
@@ -275,7 +277,7 @@ pub fn render_containers_view(
         });
 
         // Filter toolbar + right-aligned telemetry summary
-        ui.add_space(20.0);
+        ui.add_space(ColimaMetrics::SECTION_GAP);
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -313,7 +315,7 @@ pub fn render_containers_view(
                         palette,
                         &format!("CPU {total_cpu:.1}%"),
                         true,
-                        Some(palette.accent_cyan),
+                        Some(palette.accent),
                     );
                 }
 
@@ -335,7 +337,7 @@ pub fn render_containers_view(
                         }
 
                         let mut search_mut = search_text.clone();
-                        let search_w = if is_compact { 190.0 } else { 240.0 };
+                        let search_w = (ui.available_width() - 4.0).clamp(112.0, 260.0);
                         if search_input(ui, palette, &mut search_mut, "Filter containers…", search_w, false).1
                         {
                             container_store.state().search_text = search_mut;
@@ -360,13 +362,13 @@ pub fn render_containers_view(
                 ui_state.show_prune_notice = false;
             }
         }
-        ui.add_space(20.0);
+        ui.add_space(ColimaMetrics::SECTION_GAP);
     });
 
     // Split workspace: right inspector + main list
     if let Some(inspected) = inspected_container {
         Panel::right("container_inspector_panel")
-            .frame(Frame::new().inner_margin(Margin { left: 18, right: 32, top: 0, bottom: 32 }))
+            .frame(Frame::new().inner_margin(Margin { left: 16, ..PAGE_BODY }))
             .show_separator_line(false)
             .resizable(true)
             .default_size(400.0)
@@ -434,15 +436,15 @@ pub fn render_containers_view(
     }
 
     ScrollArea::vertical().show(ui, |ui| {
-        let right = if is_compact { 0 } else { 32 };
+        let right = if is_compact { 0 } else { PAGE_BODY.right };
         Frame::new()
-            .inner_margin(Margin { left: 34, right, top: 0, bottom: 32 })
+            .inner_margin(Margin { right, ..PAGE_BODY })
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-                ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+                ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
                 for (idx, group) in groups.iter().enumerate() {
                     if idx > 0 {
-                        ui.add_space(18.0);
+                        ui.add_space(ColimaMetrics::SECTION_GAP);
                     }
                     render_container_group_card(
                         ui,
@@ -576,27 +578,18 @@ fn render_container_group_card(
                                 ui_state.collapsed_group_ids.insert(group.id.clone());
                             }
                         }
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&group.title)
-                                    .size(18.0)
-                                    .family(Weight::SemiBold.family())
-                                    .color(palette.text_primary),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&group.title);
-                        meta_chip(
-                            ui,
-                            palette,
-                            &format!("{running_count}/{} running", group.containers.len()),
-                            true,
-                            if running_count > 0 {
-                                Some(palette.running_dot)
-                            } else {
-                                None
-                            },
-                        );
+                        let show_count = ui.available_width() > 190.0;
+                        let name_w = ui.available_width() - if show_count { 124.0 } else { 0.0 };
+                        let title = RichText::new(&group.title).size(16.0)
+                            .family(Weight::SemiBold.family()).color(palette.text_primary);
+                        bounded_label(ui, title, name_w.max(40.0));
+                        if show_count {
+                            meta_chip(
+                                ui, palette,
+                                &format!("{running_count}/{} running", group.containers.len()),
+                                false, (running_count > 0).then_some(palette.running_dot),
+                            );
+                        }
                     },
                 );
             });
@@ -1101,12 +1094,7 @@ fn render_container_row(
             |ui| {
                 let (cpu_str, cpu_color) = if container.is_running() {
                     if let Some(s) = stats {
-                        let color = if s.cpu_percent >= 1.0 {
-                            palette.text_primary
-                        } else {
-                            palette.text_secondary
-                        };
-                        (format!("{:.1}%", s.cpu_percent), color)
+                        (format!("{:.1}%", s.cpu_percent), palette.accent_text)
                     } else {
                         ("—".to_string(), palette.text_muted)
                     }
@@ -1146,7 +1134,7 @@ fn render_container_row(
                         let color = if used == "—" {
                             palette.text_muted
                         } else {
-                            palette.text_primary
+                            palette.memory_text
                         };
                         let tip = if !s.mem_usage_raw.is_empty() {
                             Some(format!("{} ({:.1}% of limit)", s.mem_usage_raw, s.mem_percent))
@@ -1387,7 +1375,7 @@ fn render_container_inspector(
         );
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+            ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
             if icon_button(ui, palette, UiIcon::Close, "Close inspector", true, None)
                 .clicked()
             {
@@ -1580,7 +1568,7 @@ fn render_container_inspector(
                                     &lat.net_io
                                 },
                                 None,
-                                palette.disk_tint,
+                                palette.accent_cyan,
                             );
                             stat_card(
                                 &mut cols[1],
@@ -1592,7 +1580,7 @@ fn render_container_inspector(
                                     &lat.block_io
                                 },
                                 None,
-                                palette.running_dot,
+                                palette.disk_tint,
                             );
                         });
                         ui.add_space(10.0);

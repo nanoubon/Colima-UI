@@ -12,13 +12,12 @@ use crate::models::profile_create::HostCapabilities;
 use crate::stores::container_store::ContainerStore;
 use crate::stores::image_store::ImageStore;
 use crate::stores::profile_store::{ProfileStore, ProfileTab, SidebarSelection};
-use crate::ui::components::heading_text;
 use crate::ui::components::{
-    colima_card, compact_secondary_button,
+    bounded_label, colima_card, compact_secondary_button, console_action_button,
     console_copy_button, console_line_text, copy_button, destructive_button_enabled,
     launchpad_tile, meta_chip, notice_banner, primary_button_enabled, primary_icon_button,
     profile_status_badge, resource_gauge_card, secondary_button_enabled, secondary_icon_button,
-    section_header, segmented_control, status_pill, NoticeKind, StatBadge, UiIcon, BUTTON_HEIGHT,
+    section_header, segmented_control, status_pill, NoticeKind, UiIcon, BUTTON_HEIGHT, PAGE_HEADER, PAGE_BODY,
     CONSOLE_DOTS,
 };
 use crate::ui::sheets::{ActiveModal, DestructiveActionKind, DestructiveConfirmation};
@@ -108,54 +107,20 @@ pub fn render_profile_detail(
     };
 
     ui.spacing_mut().item_spacing.y = 0.0;
-    let page_margin = Margin { left: 34, right: 32, top: 24, bottom: 0 };
-    Frame::new().inner_margin(page_margin).show(ui, |ui| {
+    Frame::new().inner_margin(PAGE_HEADER).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.horizontal(|ui| {
             ui.set_min_height(BUTTON_HEIGHT);
-            // Arch and context repeat the overview cards; drop them before they run under the actions.
-            let roomy = ui.available_width() >= 900.0;
             ui.spacing_mut().item_spacing.x = 12.0;
-            ui.label(heading_text(&profile.name).size(28.0).color(palette.text_primary));
+            let name_width = (ui.available_width() - 520.0).max(100.0);
+            let title = RichText::new(&profile.name).size(28.0)
+                .family(Weight::SemiBold.family()).color(Color32::WHITE);
+            bounded_label(ui, title, name_width);
             profile_status_badge(ui, palette, profile.status);
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if let Some(rt_name) = status
-                .as_ref()
-                .and_then(|s| s.runtime.as_deref())
-                .or(profile.runtime.as_deref())
-                && !rt_name.is_empty()
-            {
-                meta_chip(ui, palette, rt_name, true, None);
-            }
-            if let Some(arch) = status
-                .as_ref()
-                .and_then(|s| s.arch.as_deref())
-                .or(profile.arch.as_deref())
-                && !arch.is_empty()
-                && roomy
-            {
-                meta_chip(ui, palette, arch, true, None);
-            }
-            if roomy {
-                meta_chip(
-                    ui,
-                    palette,
-                    &format!("context: {ctx_name}"),
-                    true,
-                    if is_active_context {
-                        Some(palette.running_dot)
-                    } else {
-                        None
-                    },
-                );
-            }
-            if !log_lines.is_empty() && is_in_flight {
-                meta_chip(ui, palette, &format!("{} logs", log_lines.len()), true, Some(palette.running_dot));
-            }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.spacing_mut().button_padding = Vec2::new(20.0, 6.0);
+                ui.spacing_mut().button_padding = Vec2::new(14.0, 6.0);
                 if destructive_button_enabled(ui, palette, "Delete", false, !is_in_flight).clicked() {
                     *active_modal = Some(ActiveModal::ConfirmDestructive(DestructiveConfirmation::strong(
                         format!("Delete profile '{}'?", profile.name),
@@ -175,7 +140,7 @@ pub fn render_profile_detail(
                         let pname = profile.name.clone();
                         rt.spawn(async move { store.stop(&pname).await });
                     }
-                    if secondary_button_enabled(ui, palette, "Restart", !is_in_flight).clicked() {
+                    if secondary_icon_button(ui, palette, UiIcon::Refresh, "Restart", !is_in_flight).clicked() {
                         profile_store.state().selected_profile_tab = ProfileTab::Logs;
                         let store = Arc::clone(profile_store);
                         let pname = profile.name.clone();
@@ -189,7 +154,7 @@ pub fn render_profile_detail(
                 }
 
                 let shell_resp =
-                    secondary_button_enabled(ui, palette, "Open Shell", profile.is_running() && !is_in_flight);
+                    secondary_icon_button(ui, palette, UiIcon::Terminal, "Open Shell", profile.is_running() && !is_in_flight);
                 let shell_resp = if !profile.is_running() {
                     shell_resp.on_disabled_hover_text("Start the profile to open an SSH shell")
                 } else {
@@ -204,11 +169,11 @@ pub fn render_profile_detail(
             });
         });
 
-        ui.add_space(18.0);
+        ui.add_space(ColimaMetrics::SECTION_GAP);
         if segmented_control(ui, palette, &ProfileTab::ALL, &mut selected_tab, |t| t.title()) {
             profile_store.state().selected_profile_tab = selected_tab;
         }
-        ui.add_space(18.0);
+        ui.add_space(ColimaMetrics::SECTION_GAP);
     });
 
     match selected_tab {
@@ -268,7 +233,6 @@ fn render_overview_tab(
         .map(|c| format!("{c} vCPU"))
         .unwrap_or_else(|| "—".to_string());
     let cpu_fraction = cpu_cores.map(|c| (c as f32 / host.cpu_count.max(1) as f32).clamp(0.0, 1.0));
-    let cpu_badge = cpu_fraction.map(|f| format!("{}%", (f * 100.0).round() as i32));
 
     let mem_bytes = status.and_then(|s| s.memory).or(profile.memory);
     let mem_value = mem_bytes
@@ -278,7 +242,6 @@ fn render_overview_tab(
         let gb = b as f32 / (1024.0 * 1024.0 * 1024.0);
         (gb / host.memory_gb.max(1) as f32).clamp(0.0, 1.0)
     });
-    let mem_badge = mem_fraction.map(|f| format!("{}%", (f * 100.0).round() as i32));
 
     let disk_value = status
         .and_then(|s| s.disk)
@@ -325,57 +288,22 @@ fn render_overview_tab(
     let ctx_name = profile.docker_context_name();
 
     ScrollArea::vertical().show(ui, |ui| {
-        let margin = Margin { left: 34, right: 32, top: 0, bottom: 28 };
-        Frame::new().inner_margin(margin).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(18.0, 0.0);
-
-            // Row 1: 4 State-Aware KPI Cards
+        Frame::new().inner_margin(PAGE_BODY).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(ColimaMetrics::SECTION_GAP, 0.0);
             ui.columns(4, |cols| {
-                let cpu_sub = if is_running {
-                    format!("of {} host cores", host.cpu_count)
-                } else {
-                    format!("allocated of {} cores", host.cpu_count)
-                };
                 resource_gauge_card(
-                    &mut cols[0],
-                    palette,
-                    "CPU",
-                    &cpu_value,
-                    &cpu_sub,
-                    cpu_badge.as_deref().map_or(StatBadge::None, |b| {
-                        StatBadge::Pill(b, if is_running { Some(palette.accent) } else { None })
-                    }),
+                    &mut cols[0], palette, UiIcon::Cpu, "CPU", &cpu_value,
+                    &format!("of {} host cores", host.cpu_count),
                     cpu_fraction,
-                    is_running,
                 );
-
-                let mem_sub = if is_running {
-                    format!("of {} GB host RAM", host.memory_gb)
-                } else {
-                    format!("allocated of {} GB", host.memory_gb)
-                };
                 resource_gauge_card(
-                    &mut cols[1],
-                    palette,
-                    "Memory",
-                    &mem_value,
-                    &mem_sub,
-                    mem_badge.as_deref().map_or(StatBadge::None, |b| {
-                        StatBadge::Pill(b, if is_running { Some(palette.accent) } else { None })
-                    }),
+                    &mut cols[1], palette, UiIcon::Memory, "Memory", &mem_value,
+                    &format!("of {} GB host RAM", host.memory_gb),
                     mem_fraction,
-                    is_running,
                 );
-
                 resource_gauge_card(
-                    &mut cols[2],
-                    palette,
-                    "Storage",
-                    &disk_value,
-                    "Dynamic virtual disk",
-                    StatBadge::Icon(UiIcon::Drive),
-                    None,
-                    is_running,
+                    &mut cols[2], palette, UiIcon::Drive, "Storage", &disk_value,
+                    "Dynamic virtual disk", None,
                 );
 
                 let engine_sub = if is_running {
@@ -390,35 +318,15 @@ fn render_overview_tab(
                 } else {
                     "Container runtime".to_string()
                 };
-                let engine_badge = if k8s_enabled {
-                    StatBadge::Pill(
-                        "K8s",
-                        if is_running {
-                            Some(palette.running_dot)
-                        } else {
-                            None
-                        },
-                    )
-                } else {
-                    StatBadge::Pill(&driver_name, None)
-                };
                 resource_gauge_card(
-                    &mut cols[3],
-                    palette,
-                    "Runtime",
-                    runtime_value,
-                    &engine_sub,
-                    engine_badge,
-                    None,
-                    is_running,
+                    &mut cols[3], palette, UiIcon::Cube, "Runtime", runtime_value, &engine_sub, None,
                 );
             });
 
-            ui.add_space(18.0);
-            // Row 2: Asymmetric 2-Column Bento Grid (Quick Launchpad + Environment & CLI Endpoints)
+            ui.add_space(ColimaMetrics::SECTION_GAP);
             let total_w = ui.available_width();
-            let gap = 18.0;
-            let left_w = ((total_w - gap) * 0.36).clamp(280.0, 390.0);
+            let gap = ColimaMetrics::SECTION_GAP;
+            let left_w = ((total_w - gap) * 0.36).clamp(264.0, 390.0);
             let right_w = (total_w - gap - left_w).max(320.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -427,35 +335,31 @@ fn render_overview_tab(
                     Vec2::new(left_w, 0.0),
                     Layout::top_down(Align::LEFT),
                     |ui| {
-                        colima_card(ui, palette, 22, None, |ui| {
-                            ui.set_min_size(Vec2::new(ui.available_width(), 242.0));
+                        colima_card(ui, palette, 18, None, |ui| {
+                            ui.set_min_size(Vec2::new(ui.available_width(), 222.0));
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
                             ui.spacing_mut().interact_size.y = 0.0;
-                            section_header(ui, palette, "Quick Launchpad", |_| {});
+                            section_header(ui, palette, "Quick actions", |_| {});
                             ui.add_space(14.0);
 
                             let disabled_tip = Some("Start the VM to use this action");
-                            let shell_sub = if is_running {
-                                "SSH in Terminal"
-                            } else {
-                                "Terminal SSH"
-                            };
+                            let shell_sub = "SSH in Terminal";
                             let containers_sub = if is_running {
                                 match (running_containers_count, total_containers_count) {
                                     (Some(r), Some(t)) => format!("{r} running · {t} total"),
                                     (Some(r), None) => format!("{r} running"),
-                                    _ => "Stacks & logs".to_string(),
+                                    _ => "Stacks and logs".to_string(),
                                 }
                             } else {
-                                "Stacks & logs".to_string()
+                                "Stacks and logs".to_string()
                             };
                             let images_sub = if is_running {
                                 match images_count {
                                     Some(i) => format!("{i} local images"),
-                                    None => "Layers & pull".to_string(),
+                                    None => "Local images".to_string(),
                                 }
                             } else {
-                                "Layers & pull".to_string()
+                                "Local images".to_string()
                             };
 
                             tile_grid(ui, |tiles| {
@@ -525,11 +429,11 @@ fn render_overview_tab(
                     Vec2::new(right_w, 0.0),
                     Layout::top_down(Align::LEFT),
                     |ui| {
-                        colima_card(ui, palette, 22, None, |ui| {
-                            ui.set_min_size(Vec2::new(ui.available_width(), 242.0));
+                        colima_card(ui, palette, 18, None, |ui| {
+                            ui.set_min_size(Vec2::new(ui.available_width(), 222.0));
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
                             ui.spacing_mut().interact_size.y = 0.0;
-                            section_header(ui, palette, "Environment & CLI Endpoints", |ui| {
+                            section_header(ui, palette, "Environment", |ui| {
                                 if is_active_context {
                                     meta_chip(
                                         ui,
@@ -560,12 +464,12 @@ fn render_overview_tab(
 
                             // Top 4-column compact virtualization strip
                             ui.scope(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.spacing_mut().item_spacing.x = 8.0;
                                 ui.columns(4, |cols| {
                                     mini_spec_tile(
                                         &mut cols[0],
                                         palette,
-                                        "HYPERVISOR",
+                                        "Hypervisor",
                                         &driver_name,
                                         false,
                                         palette.text_primary,
@@ -573,7 +477,7 @@ fn render_overview_tab(
                                     mini_spec_tile(
                                         &mut cols[1],
                                         palette,
-                                        "ARCH",
+                                        "Architecture",
                                         arch_value,
                                         true,
                                         palette.text_primary,
@@ -581,7 +485,7 @@ fn render_overview_tab(
                                     mini_spec_tile(
                                         &mut cols[2],
                                         palette,
-                                        "FILESYSTEM",
+                                        "Filesystem",
                                         status
                                             .and_then(|s| s.mount_type.as_deref())
                                             .unwrap_or("—"),
@@ -591,7 +495,7 @@ fn render_overview_tab(
                                     mini_spec_tile(
                                         &mut cols[3],
                                         palette,
-                                        "KUBERNETES",
+                                        "Kubernetes",
                                         if k8s_enabled { "Enabled" } else { "Disabled" },
                                         false,
                                         if k8s_enabled {
@@ -616,77 +520,47 @@ fn render_overview_tab(
                             };
                             // (label, shown value, copied text)
                             let mut endpoints: Vec<(&'static str, String, String)> = vec![
-                                ("DOCKER CONTEXT", ctx_name.clone(), ctx_name.clone()),
-                                ("DOCKER SOCKET", socket_path.clone(), socket_copy),
+                                ("Docker context", ctx_name.clone(), ctx_name.clone()),
+                                ("Docker socket", socket_path.clone(), socket_copy),
                             ];
                             if let Some(addr) = status
                                 .and_then(|s| s.address.as_deref())
                                 .or(profile.address.as_deref())
                                 && !addr.is_empty()
                             {
-                                endpoints.push(("VM IP ADDRESS", addr.to_string(), addr.to_string()));
+                                endpoints.push(("VM address", addr.to_string(), addr.to_string()));
                             }
                             if let Some(csock) = status.and_then(|s| s.containerd_socket.as_deref())
                                 && !csock.is_empty()
                             {
                                 let path = display_socket_path(csock);
-                                endpoints.push(("CONTAINERD", path.clone(), path));
+                                endpoints.push(("Containerd", path.clone(), path));
                             }
 
-                            Frame::new()
-                                .fill(palette.surface_inset)
-                                .stroke(Stroke::new(1.0, palette.border))
-                                .corner_radius(CornerRadius::same(ColimaMetrics::TILE_RADIUS))
-                                .inner_margin(Margin::symmetric(14, 4))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    for (idx, (label, value, copy)) in endpoints.iter().enumerate() {
-                                        if idx > 0 {
-                                            let (line, _) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 1.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                line,
-                                                CornerRadius::ZERO,
-                                                palette.border,
-                                            );
-                                        }
-                                        endpoint_kv_row(ui, palette, label, value, copy);
-                                    }
-                                });
+                            for (label, value, copy) in &endpoints {
+                                let (line, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 1.0), Sense::hover(),
+                                );
+                                ui.painter().rect_filled(line, CornerRadius::ZERO, palette.border);
+                                endpoint_kv_row(ui, palette, label, value, copy);
+                            }
                         });
                     },
                 );
             });
 
-            ui.add_space(18.0);
-            // Row 3: Console Activity card
-            let visible_console_lines: Vec<String> = if log_lines.is_empty() {
-                vec![
-                    format!("$ colima status -p {}", profile.name),
-                    format!(
-                        "INFO Profile '{}' is {} ({}, {}, {}).",
-                        profile.name,
-                        profile.status.as_str().to_ascii_lowercase(),
-                        runtime_value,
-                        cpu_value,
-                        mem_value
-                    ),
-                ]
-            } else {
-                let start = log_lines.len().saturating_sub(3);
-                log_lines[start..].to_vec()
-            };
-            let copy_console_text = visible_console_lines.join("\n");
-
+            ui.add_space(ColimaMetrics::SECTION_GAP);
+            // Show additional history on tall windows without pushing the last line below the fold.
+            let line_count = ((ui.available_height() - 94.0) / 20.0).clamp(3.0, 10.0) as usize;
+            let visible_console_lines = &log_lines[log_lines.len().saturating_sub(line_count)..];
             Frame::new()
                 .fill(palette.console_background)
                 .stroke(Stroke::new(1.0, palette.console_border))
+                .shadow(palette.card_shadow())
                 .corner_radius(CornerRadius::same(ColimaMetrics::CARD_RADIUS))
-                .inner_margin(Margin { left: 22, right: 24, top: 18, bottom: 18 })
+                .inner_margin(Margin::symmetric(20, 14))
                 .show(ui, |ui| {
-                    ui.set_min_size(Vec2::new(ui.available_width(), 92.0));
+                    ui.set_min_size(Vec2::new(ui.available_width(), 86.0));
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
@@ -696,51 +570,35 @@ fn render_overview_tab(
                         }
                         ui.add_space(9.0);
                         ui.label(
-                            RichText::new("Console Activity")
-                                .size(17.0)
+                            RichText::new("Recent activity")
+                                .size(15.0)
                                 .family(Weight::SemiBold.family())
                                 .color(palette.console_title_text),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("colima · {}", profile.name))
-                                .monospace()
-                                .size(13.0)
-                                .color(palette.console_info_text),
                         );
                         if is_in_flight {
                             ui.add_space(8.0);
                             status_pill(ui, "LIVE", palette.running_text, palette.running_fill, palette.running_fill);
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 12.0;
-                            let link = ui.add(
-                                egui::Button::new(
-                                    RichText::new("Open Console →")
-                                        .size(13.0)
-                                        .family(Weight::Medium.family())
-                                        .color(palette.console_info_text),
-                                )
-                                .frame(false),
-                            );
-                            if link.hovered() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                            if link.clicked() {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if console_action_button(ui, palette, "View Logs", true).clicked() {
                                 profile_store.state().selected_profile_tab = ProfileTab::Logs;
                             }
-                            console_copy_button(
-                                ui,
-                                palette,
-                                ("overview_console_copy", &profile.name),
-                                "Copy",
-                                &copy_console_text,
-                            );
+                            if !visible_console_lines.is_empty() {
+                                console_copy_button(
+                                    ui, palette, ("overview_console_copy", &profile.name),
+                                    "Copy", &visible_console_lines.join("\n"),
+                                );
+                            }
                         });
                     });
-                    ui.add_space(12.0);
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    for line in &visible_console_lines {
+                    ui.add_space(10.0);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    if visible_console_lines.is_empty() {
+                        let message = if is_in_flight { "Waiting for output…" } else { "No recent output." };
+                        ui.label(RichText::new(message).monospace().size(13.0).color(palette.console_muted_text));
+                    }
+                    for line in visible_console_lines {
                         console_line_text(ui, palette, line);
                     }
                 });
@@ -756,7 +614,7 @@ fn tile_grid(ui: &mut Ui, add: impl FnOnce(&mut [Ui])) {
     });
 }
 
-/// Compact 54px virtualization spec tile inside `Environment & CLI Endpoints`.
+/// Keep the specification labels on one baseline without four nested panels.
 fn mini_spec_tile(
     ui: &mut Ui,
     palette: &ColimaPalette,
@@ -765,84 +623,39 @@ fn mini_spec_tile(
     mono: bool,
     value_color: Color32,
 ) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0), Sense::hover());
-    let painter = ui.painter();
-    let radius = CornerRadius::same(ColimaMetrics::TILE_RADIUS);
-    painter.rect_filled(rect, radius, palette.surface_inset);
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, palette.border), egui::StrokeKind::Inside);
-
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(12.0, 6.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(label)
-                            .size(12.0)
-                            .extra_letter_spacing(0.5)
-                            .color(palette.text_muted),
-                    )
-                    .truncate()
-                    .selectable(false),
-                );
-                let val_rt = if mono {
-                    RichText::new(value)
-                        .size(13.5)
-                        .family(mono_semibold_family())
-                        .color(value_color)
-                } else {
-                    RichText::new(value)
-                        .size(13.5)
-                        .family(Weight::SemiBold.family())
-                        .color(value_color)
-                };
-                ui.add(egui::Label::new(val_rt).truncate());
-            });
-        },
-    );
+    ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+        let width = ui.available_width();
+        let caption = RichText::new(label).size(12.0).color(palette.text_secondary);
+        bounded_label(ui, caption, width);
+        ui.add_space(5.0);
+        let family = if mono { mono_semibold_family() } else { Weight::SemiBold.family() };
+        let text = RichText::new(value).size(14.0).family(family).color(value_color);
+        bounded_label(ui, text, width);
+    });
 }
 
 /// Single-line aligned endpoint key-value row with a trailing Copy button.
 fn endpoint_kv_row(ui: &mut Ui, palette: &ColimaPalette, label: &str, value: &str, copy: &str) {
     ui.horizontal(|ui| {
-        ui.set_min_height(36.0);
-        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.set_min_height(42.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
         ui.allocate_ui_with_layout(
-            Vec2::new(132.0, 36.0),
+            Vec2::new(100.0, 42.0),
             Layout::left_to_right(Align::Center),
             |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(label)
-                            .size(12.0)
-                            .family(Weight::Medium.family())
-                            .extra_letter_spacing(0.6)
-                            .color(palette.text_secondary),
-                    )
-                    .selectable(false),
-                );
+                ui.set_min_width(100.0);
+                ui.label(RichText::new(label).size(13.0).color(palette.text_secondary));
             },
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             copy_button(ui, palette, ("endpoint_copy", label, value), "Copy", copy);
-            let val_w = (ui.available_width() - 8.0).max(80.0);
+            let width = ui.available_width();
             ui.allocate_ui_with_layout(
-                Vec2::new(val_w, 36.0),
+                Vec2::new(width, 42.0),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(value)
-                                .size(13.0)
-                                .family(mono_semibold_family())
-                                .color(palette.text_primary),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(value);
+                    let style = RichText::new(value).monospace().size(12.5).color(palette.text_primary);
+                    bounded_label(ui, style, width);
                 },
             );
         });
@@ -943,7 +756,7 @@ fn render_config_tab(
         .into_owned();
     let is_in_flight = profile_store.state().is_in_flight(&profile.name);
 
-    Frame::new().inner_margin(TAB_MARGIN).show(ui, |ui| {
+    Frame::new().inner_margin(PAGE_BODY).show(ui, |ui| {
         if ui_state.show_restart_banner {
             colima_card(ui, palette, 20, None, |ui| {
                 ui.horizontal(|ui| {
@@ -978,14 +791,14 @@ fn render_config_tab(
                     });
                 });
             });
-            ui.add_space(18.0);
+            ui.add_space(ColimaMetrics::SECTION_GAP);
         }
 
         if let Some(err) = ui_state.load_error.clone() {
             if notice_banner(ui, palette, NoticeKind::Error, &err, true) {
                 ui_state.load_error = None;
             }
-            ui.add_space(18.0);
+            ui.add_space(ColimaMetrics::SECTION_GAP);
         }
 
         // Actions sit on the canvas, where the shared buttons have their designed contrast.
@@ -1087,7 +900,7 @@ fn render_logs_tab(
     is_in_flight: bool,
     profile_store: &Arc<ProfileStore>,
 ) {
-    Frame::new().inner_margin(TAB_MARGIN).show(ui, |ui| {
+    Frame::new().inner_margin(PAGE_BODY).show(ui, |ui| {
         tab_toolbar(ui, |ui| {
             if secondary_button_enabled(ui, palette, "Clear", !lines.is_empty()).clicked() {
                 profile_store.clear_logs(&profile.name);
@@ -1142,9 +955,6 @@ fn render_logs_tab(
     });
 }
 
-/// Config/Logs page inset: the Overview's side margins; the header already spaced the top.
-const TAB_MARGIN: Margin = Margin { left: 34, right: 32, top: 0, bottom: 32 };
-
 /// Right-aligned row of tab actions above the console card.
 fn tab_toolbar(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -1154,7 +964,7 @@ fn tab_toolbar(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
             actions(ui);
         });
     });
-    ui.add_space(18.0);
+    ui.add_space(ColimaMetrics::SECTION_GAP);
 }
 
 /// Dark console card in the Overview's "Console Activity" style, filling the rest of the tab.
