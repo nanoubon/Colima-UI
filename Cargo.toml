@@ -1,6 +1,6 @@
 [package]
 name = "colima-ui"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Native macOS menu bar and desktop application for managing Colima profiles, containers, and images."
 
