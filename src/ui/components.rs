@@ -99,13 +99,13 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: UiIcon, color: Colo
             }
         }
         UiIcon::Refresh => {
-            draw_arc(painter, c, r, -0.35, TAU * 0.72, stroke);
-            let arrow_angle = -0.35 + TAU * 0.72;
-            let tip = Pos2::new(c.x + r * arrow_angle.cos(), c.y + r * arrow_angle.sin());
-            let dir = Vec2::new(-arrow_angle.sin(), arrow_angle.cos());
-            let rad = Vec2::new(arrow_angle.cos(), arrow_angle.sin());
-            painter.line_segment([tip, tip - dir * 2.6 + rad * 1.9], stroke);
-            painter.line_segment([tip, tip - dir * 2.6 - rad * 1.9], stroke);
+            // Ring drawn clockwise from 3 o'clock to about 1:30, ending in a square-cornered arrowhead.
+            let sweep = TAU * 0.88;
+            let mut ring: Vec<Pos2> = (0..=40).map(|i| c + r * Vec2::angled(sweep * i as f32 / 40.0)).collect();
+            let tip = c + Vec2::new(r, -r * 0.44);
+            ring.push(tip);
+            round_line(painter, ring, stroke);
+            round_line(painter, vec![c + Vec2::new(r, -r), tip, c + Vec2::new(r * 0.44, -r * 0.44)], stroke);
         }
         UiIcon::Settings => {
             // 8-tooth gear closed contour + inner axle ring.
@@ -1952,6 +1952,14 @@ pub fn resource_gauge_card(
             let style = RichText::new(subtitle).size(12.5).color(palette.text_secondary);
             bounded_label(ui, style, width);
         });
+}
+
+/// Polyline with round end caps (egui strokes end square).
+fn round_line(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke) {
+    for end in [points[0], points[points.len() - 1]] {
+        painter.circle_filled(end, stroke.width * 0.5, stroke.color);
+    }
+    painter.add(egui::Shape::line(points, stroke));
 }
 
 fn draw_arc(
